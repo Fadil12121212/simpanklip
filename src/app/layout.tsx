@@ -9,6 +9,9 @@ export const metadata: Metadata = {
   creator: "mrfdl",
   publisher: "mrfdl",
   applicationName: "SimpanKlip",
+  verification: {
+    google: "V72WEBvgsE72vxEI-qSNPVPgTMXHbUHPkOqnq03aTCY",
+  },
   openGraph: {
     title: "SimpanKlip — Media & Video Studio",
     description:
