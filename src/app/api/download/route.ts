@@ -1,7 +1,12 @@
 import { spawn } from "node:child_process";
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { validateSafePublicUrl } from "@/lib/platforms";
-import { isYtDlpAvailable, sanitizeFilename } from "@/lib/mediaExtractor";
+import {
+  resolveFfmpegBinary,
+  resolveYtDlpBinary,
+  sanitizeFilename,
+} from "@/lib/mediaExtractor";
 
 const ALLOWED_EXTS = new Set(["mp4", "mp3", "jpg", "png"]);
 
@@ -32,8 +37,11 @@ export async function GET(req: NextRequest) {
 
   // Streaming langsung via yt-dlp lokal jika source=ytdlp
   if (source === "ytdlp") {
-    const available = await isYtDlpAvailable();
-    if (!available) {
+    const [ytdlpBin, ffmpegBin] = await Promise.all([
+      resolveYtDlpBinary(),
+      resolveFfmpegBinary(),
+    ]);
+    if (!ytdlpBin) {
       return NextResponse.json(
         { error: "Mesin lokal yt-dlp tidak ditemukan di sistem." },
         { status: 400 }
@@ -41,6 +49,10 @@ export async function GET(req: NextRequest) {
     }
 
     const args = ["--no-warnings", "--no-playlist", "-o", "-"];
+    if (ffmpegBin && path.isAbsolute(ffmpegBin)) {
+      args.push("--ffmpeg-location", path.dirname(ffmpegBin));
+    }
+
     if (ext === "mp3") {
       args.push("-f", "bestaudio[ext=m4a]/bestaudio/best");
     } else {
@@ -52,7 +64,7 @@ export async function GET(req: NextRequest) {
     }
     args.push(targetUrl);
 
-    const child = spawn("yt-dlp", args, {
+    const child = spawn(ytdlpBin, args, {
       shell: false,
       windowsHide: true,
     });

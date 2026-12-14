@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { access, readdir } from "node:fs/promises";
+import path from "node:path";
 import { detectPlatform, PlatformInfo } from "./platforms";
 
 export interface DownloadOption {
@@ -74,13 +76,10 @@ function formatBytesText(bytes: number | null | undefined): string | undefined {
   return `${Math.round(bytes / 1024)} KB`;
 }
 
-/**
- * Checks whether local `yt-dlp` binary is available in system PATH without invoking a shell.
- */
-export function isYtDlpAvailable(): Promise<boolean> {
+function testExecutable(binPath: string, versionFlag: string): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      const child = spawn("yt-dlp", ["--version"], {
+      const child = spawn(binPath, [versionFlag], {
         shell: false,
         windowsHide: true,
       });
@@ -103,6 +102,91 @@ export function isYtDlpAvailable(): Promise<boolean> {
       resolve(false);
     }
   });
+}
+
+async function findInWinGetPackages(
+  packagesDir: string,
+  exeName: string,
+  depth = 0
+): Promise<string[]> {
+  if (depth > 3) return [];
+  const matches: string[] = [];
+  try {
+    const entries = await readdir(packagesDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(packagesDir, entry.name);
+      if (entry.isFile() && entry.name.toLowerCase() === exeName.toLowerCase()) {
+        matches.push(fullPath);
+      } else if (entry.isDirectory() && depth < 3) {
+        if (
+          depth === 0 &&
+          !entry.name.toLowerCase().includes("yt-dlp") &&
+          !entry.name.toLowerCase().includes("ffmpeg")
+        ) {
+          continue;
+        }
+        matches.push(...(await findInWinGetPackages(fullPath, exeName, depth + 1)));
+      }
+    }
+  } catch {
+    // Ignore unreadable directories
+  }
+  return matches;
+}
+
+async function resolveBinaryPath(
+  binaryName: "yt-dlp" | "ffmpeg"
+): Promise<string | null> {
+  const versionFlag = binaryName === "yt-dlp" ? "--version" : "-version";
+  const candidates: string[] = [];
+
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || "";
+    if (localAppData) {
+      candidates.push(
+        path.join(localAppData, "Microsoft", "WinGet", "Links", `${binaryName}.exe`)
+      );
+      const packagesDir = path.join(localAppData, "Microsoft", "WinGet", "Packages");
+      const pkgMatches = await findInWinGetPackages(packagesDir, `${binaryName}.exe`);
+      candidates.push(...pkgMatches);
+    }
+  }
+
+  candidates.push(binaryName);
+
+  for (const candidate of candidates) {
+    if (path.isAbsolute(candidate)) {
+      try {
+        await access(candidate);
+      } catch {
+        continue;
+      }
+    }
+    if (await testExecutable(candidate, versionFlag)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+export function resolveYtDlpBinary(): Promise<string | null> {
+  return resolveBinaryPath("yt-dlp");
+}
+
+export function resolveFfmpegBinary(): Promise<string | null> {
+  return resolveBinaryPath("ffmpeg");
+}
+
+/**
+ * Checks whether local `yt-dlp` binary is available via WinGet Links or system PATH.
+ */
+export async function isYtDlpAvailable(): Promise<boolean> {
+  return (await resolveYtDlpBinary()) !== null;
+}
+
+export async function isFfmpegAvailable(): Promise<boolean> {
+  return (await resolveFfmpegBinary()) !== null;
 }
 
 interface RawYtDlpFormat {
@@ -131,11 +215,14 @@ interface RawYtDlpJson {
 /**
  * Runs `yt-dlp --dump-single-json` with a safe argument array and parses metadata + format list.
  */
-export function extractWithYtDlp(targetUrl: string): Promise<InspectedMedia | null> {
+export async function extractWithYtDlp(targetUrl: string): Promise<InspectedMedia | null> {
+  const ytdlpBin = await resolveYtDlpBinary();
+  if (!ytdlpBin) return null;
+
   return new Promise((resolve) => {
     try {
       const child = spawn(
-        "yt-dlp",
+        ytdlpBin,
         ["--dump-single-json", "--no-warnings", "--no-playlist", targetUrl],
         {
           shell: false,
@@ -144,7 +231,6 @@ export function extractWithYtDlp(targetUrl: string): Promise<InspectedMedia | nu
       );
 
       let stdout = "";
-      let stderr = "";
       const timer = setTimeout(() => {
         child.kill();
         resolve(null);
@@ -152,10 +238,6 @@ export function extractWithYtDlp(targetUrl: string): Promise<InspectedMedia | nu
 
       child.stdout.on("data", (chunk: Buffer) => {
         stdout += chunk.toString("utf8");
-      });
-
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString("utf8");
       });
 
       child.on("error", () => {
@@ -166,7 +248,6 @@ export function extractWithYtDlp(targetUrl: string): Promise<InspectedMedia | nu
       child.on("close", (code) => {
         clearTimeout(timer);
         if (code !== 0 || !stdout.trim()) {
-          void stderr;
           resolve(null);
           return;
         }
@@ -287,7 +368,6 @@ export async function fetchPageMetadata(targetUrl: string): Promise<PageMetaResu
   const images = new Set<string>();
   let videoUrl: string | null = null;
 
-  // Try oEmbed for YouTube or TikTok first for reliable title & author
   const platform = detectPlatform(targetUrl);
   try {
     if (platform.id === "youtube") {

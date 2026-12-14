@@ -11,6 +11,8 @@ declare global {
   }
 }
 
+export type ClipSpeed = 0.5 | 1 | 1.25 | 1.5 | 2;
+
 let ffmpegInstance: FFmpeg | null = null;
 let loadPromise: Promise<FFmpeg> | null = null;
 let activeProgressCallback: ((percent: number) => void) | null = null;
@@ -163,12 +165,15 @@ export async function trimAndCropVideoWithFFmpeg(
   startSec: number,
   endSec: number,
   aspect: "original" | "9:16" | "1:1",
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  options?: { speed?: ClipSpeed; mute?: boolean }
 ): Promise<Blob> {
   const ffmpeg = await getFFmpeg(onProgress);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const inputName = `in-${uid}.${getFileExtension(file.name)}`;
   const outputName = `out-${uid}.mp4`;
+  const speed = options?.speed ?? 1;
+  const mute = options?.mute ?? false;
 
   try {
     onProgress?.(5);
@@ -184,33 +189,36 @@ export async function trimAndCropVideoWithFFmpeg(
       duration.toFixed(2),
     ];
 
+    const vfParts: string[] = [];
     if (aspect === "9:16") {
-      args.push(
-        "-vf",
+      vfParts.push(
         "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)':(iw-ow)/2:(ih-oh)/2,scale=trunc(iw/2)*2:trunc(ih/2)*2"
       );
     } else if (aspect === "1:1") {
-      args.push(
-        "-vf",
+      vfParts.push(
         "crop='min(iw,ih)':'min(iw,ih)':(iw-ow)/2:(ih-oh)/2,scale=trunc(iw/2)*2:trunc(ih/2)*2"
       );
     } else {
-      args.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+      vfParts.push("scale=trunc(iw/2)*2:trunc(ih/2)*2");
     }
 
-    args.push(
-      "-c:v",
-      "libx264",
-      "-preset",
-      "veryfast",
-      "-crf",
-      "23",
-      "-c:a",
-      "aac",
-      "-movflags",
-      "+faststart",
-      outputName
-    );
+    if (speed !== 1) {
+      vfParts.push(`setpts=${(1 / speed).toFixed(4)}*PTS`);
+    }
+
+    args.push("-vf", vfParts.join(","));
+    args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "23");
+
+    if (mute) {
+      args.push("-an");
+    } else {
+      if (speed !== 1) {
+        args.push("-af", `atempo=${speed}`);
+      }
+      args.push("-c:a", "aac");
+    }
+
+    args.push("-movflags", "+faststart", outputName);
 
     const exitCode = await ffmpeg.exec(args);
     if (exitCode !== 0) {
