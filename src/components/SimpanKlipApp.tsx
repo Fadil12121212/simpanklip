@@ -1,39 +1,51 @@
 "use client";
 
+import JSZip from "jszip";
 import {
   AlertCircle,
   Camera,
   Check,
   CheckCircle2,
   ClipboardPaste,
+  Columns2,
   Copy,
   Cpu,
   Download,
+  FileArchive,
   FileText,
   Film,
   History,
   Image as ImageIcon,
   Layers,
   Loader2,
+  Menu,
   Minimize2,
   Music,
+  RefreshCw,
   Scissors,
+  ShieldCheck,
+  Sliders,
   Trash2,
   User,
+  Video,
   VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { detectPlatform } from "@/lib/platforms";
+import { detectPlatform, sanitizeFilename } from "@/lib/platforms";
 import type { InspectedMedia } from "@/lib/mediaExtractor";
 import type { ThumbnailVariant } from "@/app/api/thumbnail/route";
 import {
+  applyWatermarkOrCleanMetadata,
   captureVideoFrameAsPng,
   ClipSpeed,
   compressVideoWithFFmpeg,
+  createSplitScreenVideo,
   extractAudioWithFFmpeg,
+  muxVideoAudio,
   trimAndCropVideoWithFFmpeg,
   videoToGifWithFFmpeg,
+  WatermarkPosition,
 } from "@/lib/ffmpegClient";
 import {
   FileDropzone,
@@ -50,7 +62,10 @@ type TabId =
   | "audio"
   | "trim"
   | "compress"
-  | "gif";
+  | "gif"
+  | "mux"
+  | "watermark"
+  | "split";
 
 type BatchFormat = "1080p" | "720p" | "mp3";
 type BatchStatus = "waiting" | "inspecting" | "ready" | "error";
@@ -60,6 +75,10 @@ interface BatchItem {
   url: string;
   status: BatchStatus;
   title?: string;
+  thumbnail?: string | null;
+  platformName?: string;
+  duration?: string | null;
+  ext?: string;
   downloadHref?: string;
   error?: string;
 }
@@ -100,31 +119,96 @@ interface ToastMessage {
   text: string;
 }
 
-const HISTORY_STORAGE_KEY = "simpanklip_history_v1";
-
-const TABS: Array<{
+interface ToolNavItem {
   id: TabId;
   label: string;
+  desc: string;
   icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { id: "download", label: "Unduh Media", icon: Download },
-  { id: "thumbnail", label: "Thumbnail HD", icon: ImageIcon },
-  { id: "transcript", label: "Transkrip", icon: FileText },
-  { id: "audio", label: "Ekstrak Audio", icon: Music },
-  { id: "trim", label: "Potong & Rasio", icon: Scissors },
-  { id: "compress", label: "Kompres Video", icon: Minimize2 },
-  { id: "gif", label: "GIF & Frame", icon: Film },
+}
+
+const HISTORY_STORAGE_KEY = "simpanklip_history_v1";
+
+const ACQUISITION_TOOLS: ToolNavItem[] = [
+  {
+    id: "download",
+    label: "Unduh Media",
+    desc: "Ekstrak video MP4 dan audio MP3 dari satu tautan atau antrean batch hingga 10 URL.",
+    icon: Download,
+  },
+  {
+    id: "thumbnail",
+    label: "Thumbnail HD",
+    desc: "Ambil resolusi sampul maksimal beserta judul, deskripsi, dan tagar halaman.",
+    icon: ImageIcon,
+  },
+  {
+    id: "transcript",
+    label: "Transkrip & Subtitle",
+    desc: "Ekstrak takarir otomatis maupun manual menjadi paragraf bersih atau berkas SRT.",
+    icon: FileText,
+  },
 ];
+
+const STUDIO_TOOLS: ToolNavItem[] = [
+  {
+    id: "audio",
+    label: "Ekstrak Audio",
+    desc: "Konversi berkas video lokal menjadi audio MP3 atau WAV tanpa unggah ke server.",
+    icon: Music,
+  },
+  {
+    id: "trim",
+    label: "Potong & Rasio 9:16",
+    desc: "Pangkas durasi, atur rasio 9:16 dengan Safe Zone, kecepatan, dan bisukan audio.",
+    icon: Scissors,
+  },
+  {
+    id: "compress",
+    label: "Kompres Video",
+    desc: "Perkecil ukuran video lokal dengan preset WhatsApp, seimbang, atau kualitas tinggi.",
+    icon: Minimize2,
+  },
+  {
+    id: "gif",
+    label: "GIF & Tangkap Frame",
+    desc: "Ekspor rentang detik video menjadi animasi GIF atau tangkapan layar PNG HD.",
+    icon: Film,
+  },
+  {
+    id: "mux",
+    label: "Ganti & Gabung Audio",
+    desc: "Campur atau ganti trek audio video lokal dengan pengaturan volume terpisah.",
+    icon: Sliders,
+  },
+  {
+    id: "watermark",
+    label: "Watermark & Bersih Metadata",
+    desc: "Tempel logo PNG/WebP transparan dan hapus jejak metadata EXIF perangkat.",
+    icon: ShieldCheck,
+  },
+  {
+    id: "split",
+    label: "Kolase Split-Screen",
+    desc: "Gabungkan dua video berdampingan (hstack) atau atas-bawah 9:16 (vstack).",
+    icon: Columns2,
+  },
+];
+
+const ALL_TOOLS = [...ACQUISITION_TOOLS, ...STUDIO_TOOLS];
 
 export default function SimpanKlipApp() {
   const [activeTab, setActiveTab] = useState<TabId>("download");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [engineMode, setEngineMode] = useState<"local" | "web">("web");
+  const [ytdlpVersion, setYtdlpVersion] = useState<string | null>(null);
+  const [updatingEngine, setUpdatingEngine] = useState(false);
+
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  // Tab 1: Unduh Video & Audio (Single & Batch)
+  // Tab 1: Unduh Media
   const [dlMode, setDlMode] = useState<"single" | "batch">("single");
   const [dlUrl, setDlUrl] = useState("");
   const [dlLoading, setDlLoading] = useState(false);
@@ -134,9 +218,11 @@ export default function SimpanKlipApp() {
   const [batchInput, setBatchInput] = useState("");
   const [batchFormat, setBatchFormat] = useState<BatchFormat>("720p");
   const [batchRunning, setBatchRunning] = useState(false);
+  const [batchZipping, setBatchZipping] = useState(false);
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
 
-  // Tab 2: Ambil Thumbnail HD
+  // Tab 2: Thumbnail HD
   const [thumbUrl, setThumbUrl] = useState("");
   const [thumbLoading, setThumbLoading] = useState(false);
   const [thumbError, setThumbError] = useState<string | null>(null);
@@ -160,7 +246,7 @@ export default function SimpanKlipApp() {
     null
   );
 
-  // Tab 5: Potong & Rasio Klip (Studio)
+  // Tab 5: Potong & Rasio 9:16
   const [trimFile, setTrimFile] = useState<File | null>(null);
   const [trimPreviewUrl, setTrimPreviewUrl] = useState<string | null>(null);
   const [trimDuration, setTrimDuration] = useState(0);
@@ -186,7 +272,7 @@ export default function SimpanKlipApp() {
   const [compError, setCompError] = useState<string | null>(null);
   const [compOutput, setCompOutput] = useState<{ blob: Blob; name: string } | null>(null);
 
-  // Tab 7: Video ke GIF & Frame
+  // Tab 7: GIF & Frame
   const [gifFile, setGifFile] = useState<File | null>(null);
   const [gifPreviewUrl, setGifPreviewUrl] = useState<string | null>(null);
   const [gifDuration, setGifDuration] = useState(0);
@@ -204,6 +290,50 @@ export default function SimpanKlipApp() {
   );
   const gifVideoRef = useRef<HTMLVideoElement>(null);
 
+  // Tab 8: Ganti & Gabung Audio (mux)
+  const [muxVideoFile, setMuxVideoFile] = useState<File | null>(null);
+  const [muxAudioFile, setMuxAudioFile] = useState<File | null>(null);
+  const [muxVideoVol, setMuxVideoVol] = useState(100);
+  const [muxAudioVol, setMuxAudioVol] = useState(100);
+  const [muxShortest, setMuxShortest] = useState(true);
+  const [muxProcessing, setMuxProcessing] = useState(false);
+  const [muxProgress, setMuxProgress] = useState(0);
+  const [muxError, setMuxError] = useState<string | null>(null);
+  const [muxOutput, setMuxOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+
+  // Tab 9: Watermark & Bersih Metadata
+  const [wmVideoFile, setWmVideoFile] = useState<File | null>(null);
+  const [wmImageFile, setWmImageFile] = useState<File | null>(null);
+  const [wmPosition, setWmPosition] = useState<WatermarkPosition>("bottom-right");
+  const [wmScale, setWmScale] = useState(18);
+  const [wmOpacity, setWmOpacity] = useState(80);
+  const [wmStripMeta, setWmStripMeta] = useState(true);
+  const [wmProcessing, setWmProcessing] = useState(false);
+  const [wmProgress, setWmProgress] = useState(0);
+  const [wmError, setWmError] = useState<string | null>(null);
+  const [wmOutput, setWmOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+
+  // Tab 10: Kolase Split-Screen
+  const [splitVideoA, setSplitVideoA] = useState<File | null>(null);
+  const [splitVideoB, setSplitVideoB] = useState<File | null>(null);
+  const [splitLayout, setSplitLayout] = useState<"hstack" | "vstack">("vstack");
+  const [splitAudioSource, setSplitAudioSource] = useState<"a" | "b" | "both">("a");
+  const [splitProcessing, setSplitProcessing] = useState(false);
+  const [splitProgress, setSplitProgress] = useState(0);
+  const [splitError, setSplitError] = useState<string | null>(null);
+  const [splitOutput, setSplitOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+
+  const activeTool = useMemo(
+    () => ALL_TOOLS.find((t) => t.id === activeTab) ?? ALL_TOOLS[0],
+    [activeTab]
+  );
+
   const notify = useCallback((type: "success" | "error", text: string) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setToast({ id, type, text });
@@ -212,28 +342,36 @@ export default function SimpanKlipApp() {
     }, 3200);
   }, []);
 
-  // Keyboard shortcut: Esc closes history drawer
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && historyOpen) {
-        setHistoryOpen(false);
+      if (e.key === "Escape") {
+        if (historyOpen) setHistoryOpen(false);
+        if (mobileNavOpen) setMobileNavOpen(false);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [historyOpen]);
+  }, [historyOpen, mobileNavOpen]);
 
-  // Check backend engine mode & load history
+  const fetchSystemStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/system/status");
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        mode?: "local" | "web";
+        ytdlpVersion?: string | null;
+      };
+      if (data.mode === "local" || data.mode === "web") {
+        setEngineMode(data.mode);
+      }
+      setYtdlpVersion(data.ytdlpVersion ?? null);
+    } catch {
+      setEngineMode("web");
+    }
+  }, []);
+
   useEffect(() => {
-    fetch("/api/inspect")
-      .then((res) => res.json())
-      .then((data: { mode?: "local" | "web" }) => {
-        if (data.mode === "local" || data.mode === "web") {
-          setEngineMode(data.mode);
-        }
-      })
-      .catch(() => setEngineMode("web"));
-
+    void fetchSystemStatus();
     try {
       const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
       if (saved) {
@@ -243,7 +381,30 @@ export default function SimpanKlipApp() {
     } catch {
       // Ignore storage errors
     }
-  }, []);
+  }, [fetchSystemStatus]);
+
+  async function handleUpdateEngine() {
+    setUpdatingEngine(true);
+    try {
+      const res = await fetch("/api/system/update-engine", { method: "POST" });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        version?: string | null;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        notify("error", data.error || "Gagal memperbarui mesin yt-dlp.");
+        return;
+      }
+      if (data.version) setYtdlpVersion(data.version);
+      notify("success", `Mesin diperbarui (${data.version ?? "terbaru"}).`);
+    } catch {
+      notify("error", "Gagal menghubungi endpoint pembaruan.");
+    } finally {
+      setUpdatingEngine(false);
+    }
+  }
 
   const dlPlatform = useMemo(() => detectPlatform(dlUrl), [dlUrl]);
   const thumbPlatform = useMemo(() => detectPlatform(thumbUrl), [thumbUrl]);
@@ -279,7 +440,7 @@ export default function SimpanKlipApp() {
     notify("success", "Riwayat aktivitas dihapus.");
   }
 
-  async function copyText(text: string, id: string, label = "Teks disalin ke papan klip.") {
+  async function copyText(text: string, id: string, label = "Teks disalin.") {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
@@ -367,8 +528,10 @@ export default function SimpanKlipApp() {
       id: `batch-${idx}-${Date.now()}`,
       url,
       status: "waiting",
+      platformName: detectPlatform(url).name,
     }));
     setBatchItems(initial);
+    setBrokenThumbs({});
     setBatchRunning(true);
 
     for (let i = 0; i < initial.length; i += 1) {
@@ -409,7 +572,15 @@ export default function SimpanKlipApp() {
           setBatchItems((prev) =>
             prev.map((item) =>
               item.id === current.id
-                ? { ...item, status: "error", error: "Format unduhan tidak tersedia." }
+                ? {
+                    ...item,
+                    status: "error",
+                    title: data.title,
+                    thumbnail: data.thumbnail,
+                    platformName: data.platform.name,
+                    duration: data.duration,
+                    error: "Format unduhan tidak tersedia.",
+                  }
                 : item
             )
           );
@@ -431,6 +602,10 @@ export default function SimpanKlipApp() {
                   ...item,
                   status: "ready",
                   title: data.title,
+                  thumbnail: data.thumbnail,
+                  platformName: data.platform.name,
+                  duration: data.duration,
+                  ext: preferredOpt.ext,
                   downloadHref: href,
                 }
               : item
@@ -457,19 +632,45 @@ export default function SimpanKlipApp() {
     notify("success", "Pemeriksaan antrean batch selesai.");
   }
 
-  function handleDownloadAllReady() {
+  async function handleDownloadBatchZip() {
     const readyItems = batchItems.filter((i) => i.status === "ready" && i.downloadHref);
-    readyItems.forEach((item, index) => {
-      setTimeout(() => {
-        if (!item.downloadHref) return;
-        const a = document.createElement("a");
-        a.href = item.downloadHref;
-        a.download = "";
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }, index * 450);
-    });
+    if (readyItems.length === 0) return;
+
+    setBatchZipping(true);
+    try {
+      const zip = new JSZip();
+      let successCount = 0;
+
+      for (let i = 0; i < readyItems.length; i += 1) {
+        const item = readyItems[i];
+        if (!item.downloadHref) continue;
+        try {
+          const res = await fetch(item.downloadHref);
+          if (!res.ok) continue;
+          const blob = await res.blob();
+          const baseName = sanitizeFilename(item.title || `media-${i + 1}`);
+          const ext = item.ext || "mp4";
+          zip.file(`${String(i + 1).padStart(2, "0")}-${baseName}.${ext}`, blob);
+          successCount += 1;
+        } catch {
+          // Skip failed item in archive
+        }
+      }
+
+      if (successCount === 0) {
+        notify("error", "Tidak ada berkas yang berhasil dikemas ke ZIP.");
+        return;
+      }
+
+      const zipBlob = await zip.generateAsync({ type: "blob" });
+      const dateStr = new Date().toISOString().slice(0, 10);
+      triggerBlobDownload(zipBlob, `SimpanKlip-Batch-${dateStr}.zip`);
+      notify("success", `${successCount} berkas dikemas ke ZIP.`);
+    } catch {
+      notify("error", "Gagal membuat arsip ZIP batch.");
+    } finally {
+      setBatchZipping(false);
+    }
   }
 
   // Tab 2: Thumbnails
@@ -567,7 +768,7 @@ export default function SimpanKlipApp() {
         url: outName,
         platform: "Lokal",
       });
-      notify("success", `Audio ${outName} selesai diproses.`);
+      notify("success", `Audio ${outName} selesai.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal mengekstrak audio.";
       setAudioError(msg);
@@ -703,7 +904,7 @@ export default function SimpanKlipApp() {
         url: outName,
         platform: "Lokal",
       });
-      notify("success", `GIF ${outName} selesai dibuat.`);
+      notify("success", `GIF ${outName} selesai.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal membuat GIF.";
       setGifError(msg);
@@ -738,6 +939,125 @@ export default function SimpanKlipApp() {
     }
   }
 
+  // Tab 8: Mux Video + Audio
+  async function handleMuxVideoAudio() {
+    if (!muxVideoFile || !muxAudioFile) return;
+    setMuxError(null);
+    setMuxProcessing(true);
+    setMuxProgress(0);
+    if (muxOutput?.url) URL.revokeObjectURL(muxOutput.url);
+    setMuxOutput(null);
+
+    try {
+      const blob = await muxVideoAudio(
+        muxVideoFile,
+        muxAudioFile,
+        {
+          videoVolume: muxVideoVol,
+          audioVolume: muxAudioVol,
+          shortest: muxShortest,
+        },
+        setMuxProgress
+      );
+      const baseName = muxVideoFile.name.replace(/\.[^.]+$/, "");
+      const outName = `${baseName}-audio-mix.mp4`;
+      setMuxOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Gabung Audio",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `Video ${outName} selesai digabung.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal menggabungkan audio.";
+      setMuxError(msg);
+      notify("error", msg);
+    } finally {
+      setMuxProcessing(false);
+    }
+  }
+
+  // Tab 9: Watermark & Clean Metadata
+  async function handleWatermarkProcess() {
+    if (!wmVideoFile) return;
+    if (!wmImageFile && !wmStripMeta) {
+      setWmError("Pilih gambar watermark atau aktifkan opsi hapus metadata.");
+      return;
+    }
+    setWmError(null);
+    setWmProcessing(true);
+    setWmProgress(0);
+    if (wmOutput?.url) URL.revokeObjectURL(wmOutput.url);
+    setWmOutput(null);
+
+    try {
+      const blob = await applyWatermarkOrCleanMetadata(
+        wmVideoFile,
+        {
+          watermarkFile: wmImageFile,
+          position: wmPosition,
+          scalePercent: wmScale,
+          opacityPercent: wmOpacity,
+          stripMetadata: wmStripMeta,
+        },
+        setWmProgress
+      );
+      const baseName = wmVideoFile.name.replace(/\.[^.]+$/, "");
+      const outName = `${baseName}-bersih.mp4`;
+      setWmOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Watermark & EXIF",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `Berkas ${outName} selesai diproses.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal memproses video.";
+      setWmError(msg);
+      notify("error", msg);
+    } finally {
+      setWmProcessing(false);
+    }
+  }
+
+  // Tab 10: Split Screen
+  async function handleSplitScreen() {
+    if (!splitVideoA || !splitVideoB) return;
+    setSplitError(null);
+    setSplitProcessing(true);
+    setSplitProgress(0);
+    if (splitOutput?.url) URL.revokeObjectURL(splitOutput.url);
+    setSplitOutput(null);
+
+    try {
+      const blob = await createSplitScreenVideo(
+        splitVideoA,
+        splitVideoB,
+        { layout: splitLayout, audioSource: splitAudioSource },
+        setSplitProgress
+      );
+      const outName = `kolase-${splitLayout === "vstack" ? "9x16" : "hstack"}-${Date.now()
+        .toString()
+        .slice(-4)}.mp4`;
+      setSplitOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Split-Screen",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `Kolase ${outName} selesai dirender.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal membuat split-screen.";
+      setSplitError(msg);
+      notify("error", msg);
+    } finally {
+      setSplitProcessing(false);
+    }
+  }
+
   const savedBytes =
     compFile && compOutput ? Math.max(0, compFile.size - compOutput.blob.size) : 0;
   const savedPercent =
@@ -747,1253 +1067,1770 @@ export default function SimpanKlipApp() {
 
   const readyBatchCount = batchItems.filter((i) => i.status === "ready").length;
 
-  return (
-    <div className="min-h-screen bg-[#09090B] text-zinc-100">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B]/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#E11D48] text-white">
-              <Download className="h-3.5 w-3.5" />
-            </div>
-            <span className="text-sm font-semibold tracking-tight text-zinc-50">
-              SimpanKlip
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1 text-xs font-medium text-zinc-300"
-              title={
-                engineMode === "local"
-                  ? "Mesin yt-dlp lokal aktif"
-                  : "Menggunakan resolver web"
-              }
-            >
-              <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
-              {engineMode === "local" ? "Mode Lokal" : "Mode Web"}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => setHistoryOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-900"
-            >
-              <History className="h-3.5 w-3.5" />
-              <span>Riwayat</span>
-              {history.length > 0 && (
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-300">
-                  {history.length}
-                </span>
-              )}
-            </button>
-
-            <a
-              href="https://github.com/mrfdl"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
-            >
-              <User className="h-3.5 w-3.5 text-zinc-500" />
-              <span>mrfdl</span>
-            </a>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Workspace */}
-      <main className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
-        {/* Navigation Tabs */}
-        <nav
-          aria-label="Alat SimpanKlip"
-          className="mb-4 flex flex-wrap gap-1.5 border-b border-[#27272A] pb-3"
-        >
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
+  function renderNavGroup(title: string, items: ToolNavItem[]) {
+    return (
+      <div className="space-y-1">
+        <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+          {title}
+        </p>
+        <div className="space-y-0.5">
+          {items.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
             return (
               <button
-                key={tab.id}
+                key={item.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition ${
+                onClick={() => {
+                  setActiveTab(item.id);
+                  setMobileNavOpen(false);
+                }}
+                className={`relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition ${
                   active
-                    ? "border-[#E11D48] bg-[#111113] text-white"
-                    : "border-[#27272A] bg-transparent text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
+                    ? "bg-[#111113] text-white"
+                    : "text-zinc-400 hover:bg-[#111113]/60 hover:text-zinc-200"
                 }`}
               >
+                {active && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-r bg-[#E11D48]" />
+                )}
                 <Icon
                   className={`h-3.5 w-3.5 shrink-0 ${
                     active ? "text-[#E11D48]" : "text-zinc-500"
                   }`}
                 />
-                <span>{tab.label}</span>
+                <span className="truncate">{item.label}</span>
               </button>
             );
           })}
-        </nav>
+        </div>
+      </div>
+    );
+  }
 
-        {/* Active Tool Surface */}
-        <section className="rounded-xl border border-[#27272A] bg-[#111113] p-4 sm:p-5">
-          {/* TAB 1: Unduh Video & Audio (Single & Batch) */}
-          {activeTab === "download" && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-sm font-semibold text-zinc-100">
-                    Unduh Video & Audio
-                  </h1>
-                  {dlMode === "single" && dlUrl.trim() && (
-                    <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-300">
-                      {dlPlatform.name}
-                    </span>
-                  )}
-                </div>
-
-                {/* Single / Batch Switcher */}
-                <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setDlMode("single")}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                      dlMode === "single"
-                        ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    Satu Tautan
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDlMode("batch")}
-                    className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition ${
-                      dlMode === "batch"
-                        ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                        : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <Layers className="h-3 w-3 text-[#E11D48]" />
-                    Banyak Tautan (Batch)
-                  </button>
-                </div>
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between">
+      <div className="space-y-5 p-3.5">
+        {/* Sidebar Brand */}
+        <div className="flex items-center justify-between px-1">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[#E11D48] text-white">
+              <Download className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-semibold tracking-tight text-zinc-50">
+                  SimpanKlip
+                </span>
+                <span className="rounded border border-[#27272A] bg-[#111113] px-1 py-0.5 font-mono text-[9px] tabular-nums text-zinc-400">
+                  v2.0
+                </span>
               </div>
+              <p className="text-[10px] text-zinc-500">Media & Video Studio</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="rounded p-1 text-zinc-400 hover:text-white lg:hidden"
+            aria-label="Tutup menu"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
-              {dlMode === "single" ? (
-                <>
-                  <form onSubmit={handleInspectUrl} className="flex flex-col gap-2 sm:flex-row">
-                    <div className="relative flex-1">
-                      <input
-                        type="url"
-                        value={dlUrl}
-                        onChange={(e) => setDlUrl(e.target.value)}
-                        placeholder="https://... (tekan Enter untuk periksa)"
-                        className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => pasteFromClipboard(setDlUrl)}
-                        className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
-                      >
-                        <ClipboardPaste className="h-3 w-3" />
-                        Tempel
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={dlLoading || !dlUrl.trim()}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {dlLoading ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Memeriksa...
-                        </>
-                      ) : (
-                        <>
-                          <Download className="h-3.5 w-3.5" />
-                          Periksa Tautan
-                        </>
-                      )}
-                    </button>
-                  </form>
+        {/* Tool Categories */}
+        <div className="space-y-5">
+          {renderNavGroup("Akuisisi & Ekstraksi", ACQUISITION_TOOLS)}
+          {renderNavGroup("Studio Olah Lokal (FFmpeg)", STUDIO_TOOLS)}
+        </div>
+      </div>
 
-                  {dlError && (
-                    <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                      {dlError}
-                    </div>
-                  )}
+      {/* Bottom Engine Status Card */}
+      <div className="border-t border-[#27272A] p-3.5">
+        <div className="rounded-lg border border-[#27272A] bg-[#111113] p-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
+              <span className="text-xs font-medium text-zinc-200">
+                {engineMode === "local" ? "Mode Lokal" : "Mode Web"}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={updatingEngine || engineMode !== "local"}
+              onClick={handleUpdateEngine}
+              title="Perbarui Mesin (yt-dlp -U)"
+              className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-zinc-600 disabled:opacity-40"
+            >
+              <RefreshCw
+                className={`h-2.5 w-2.5 ${updatingEngine ? "animate-spin text-[#E11D48]" : ""}`}
+              />
+              Perbarui
+            </button>
+          </div>
+          <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-zinc-500">
+            {ytdlpVersion ? `yt-dlp ${ytdlpVersion}` : "Fallback OpenGraph/Web"}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
 
-                  {dlResult && (
-                    <div className="space-y-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
-                      <div className="flex flex-col gap-3.5 sm:flex-row">
-                        {dlResult.thumbnail && (
-                          <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded border border-[#27272A] bg-zinc-900 sm:w-48">
-                            <img
-                              src={dlResult.thumbnail}
-                              alt={dlResult.title}
-                              className="h-full w-full object-cover"
-                            />
-                            {dlResult.duration && (
-                              <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-100">
-                                {dlResult.duration}
-                              </span>
-                            )}
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
-                              {dlResult.platform.name}
-                            </span>
-                            <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-400">
-                              {dlResult.engineMode === "local-ytdlp"
-                                ? "yt-dlp Lokal"
-                                : "Resolver Web"}
-                            </span>
-                          </div>
-                          <h2 className="line-clamp-2 text-xs font-semibold text-zinc-100">
-                            {dlResult.title}
-                          </h2>
-                          <p className="text-[11px] text-zinc-400">{dlResult.author}</p>
-                        </div>
-                      </div>
+  return (
+    <div className="flex min-h-screen bg-[#09090B] text-zinc-100">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-[#27272A] bg-[#0B0B0D] lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
+        {sidebarContent}
+      </aside>
 
-                      {dlResult.options.length > 0 ? (
-                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                          {dlResult.options.map((opt) => (
-                            <a
-                              key={opt.id}
-                              href={buildDownloadHref(
-                                opt.mediaUrl,
-                                dlResult.title,
-                                opt.ext,
-                                opt.source,
-                                opt.quality
-                              )}
-                              className="flex items-center justify-between rounded-md border border-[#27272A] bg-[#111113] px-3 py-2 text-xs font-medium text-zinc-100 transition hover:border-[#E11D48]"
-                            >
-                              <span className="flex items-center gap-1.5">
-                                {opt.type === "audio" ? (
-                                  <Music className="h-3.5 w-3.5 text-[#E11D48]" />
-                                ) : (
-                                  <Download className="h-3.5 w-3.5 text-[#E11D48]" />
-                                )}
-                                {opt.label}
-                              </span>
-                              <span className="font-mono text-[10px] tabular-nums text-zinc-400">
-                                {opt.sizeText ?? opt.ext.toUpperCase()}
-                              </span>
-                            </a>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="rounded border border-[#27272A] bg-[#111113] p-2.5 text-xs text-zinc-400">
-                          Tautan unduhan langsung tidak tersedia dari resolver web.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </>
-              ) : (
-                /* BATCH MODE */
-                <div className="space-y-3">
-                  <textarea
-                    rows={4}
-                    value={batchInput}
-                    onChange={(e) => setBatchInput(e.target.value)}
-                    placeholder="Tempel hingga 10 tautan URL (satu tautan per baris)..."
-                    className="w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+      {/* Mobile Sidebar Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 h-full w-64 border-r border-[#27272A] bg-[#0B0B0D] overflow-y-auto">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Workspace Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Workspace Header */}
+        <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B]/95 backdrop-blur-sm">
+          <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#27272A] bg-[#111113] text-zinc-300 lg:hidden"
+                aria-label="Buka menu alat"
+              >
+                <Menu className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <h1 className="truncate text-sm font-semibold text-zinc-100">
+                  {activeTool.label}
+                </h1>
+                <p className="hidden truncate text-[11px] text-zinc-400 sm:block">
+                  {activeTool.desc}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span>Riwayat</span>
+                {history.length > 0 && (
+                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-300">
+                    {history.length}
+                  </span>
+                )}
+              </button>
+
+              <a
+                href="https://github.com/mrfdl"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
+              >
+                <User className="h-3.5 w-3.5 text-zinc-500" />
+                <span>mrfdl</span>
+              </a>
+            </div>
+          </div>
+
+          {/* Mobile Quick Scrollable Bar */}
+          <div className="flex gap-1.5 overflow-x-auto border-t border-[#27272A] px-4 py-2 lg:hidden">
+            {ALL_TOOLS.map((tool) => {
+              const Icon = tool.icon;
+              const active = activeTab === tool.id;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => setActiveTab(tool.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+                    active
+                      ? "border-[#E11D48] bg-[#111113] text-white"
+                      : "border-[#27272A] text-zinc-400"
+                  }`}
+                >
+                  <Icon
+                    className={`h-3 w-3 ${active ? "text-[#E11D48]" : "text-zinc-500"}`}
                   />
+                  {tool.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs text-zinc-400">Format:</span>
-                      {(
-                        [
-                          { id: "1080p", label: "MP4 1080p" },
-                          { id: "720p", label: "MP4 720p" },
-                          { id: "mp3", label: "MP3 Audio" },
-                        ] as const
-                      ).map((fmt) => (
-                        <button
-                          key={fmt.id}
-                          type="button"
-                          onClick={() => setBatchFormat(fmt.id)}
-                          className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
-                            batchFormat === fmt.id
-                              ? "border-[#E11D48] bg-[#09090B] text-white"
-                              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
-                          }`}
-                        >
-                          {fmt.label}
-                        </button>
-                      ))}
-                    </div>
+        {/* Active Panel Body */}
+        <main className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
+          <section className="rounded-xl border border-[#27272A] bg-[#111113] p-4 sm:p-6">
+            {/* TAB 1: Unduh Media */}
+            {activeTab === "download" && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-zinc-300">Mode Ekstraksi</span>
+                    {dlMode === "single" && dlUrl.trim() && (
+                      <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-300">
+                        {dlPlatform.name}
+                      </span>
+                    )}
+                  </div>
 
-                    <div className="flex items-center gap-2">
-                      {readyBatchCount > 1 && (
+                  <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setDlMode("single")}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                        dlMode === "single"
+                          ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      Satu Tautan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDlMode("batch")}
+                      className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition ${
+                        dlMode === "batch"
+                          ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <Layers className="h-3 w-3 text-[#E11D48]" />
+                      Banyak Tautan (Batch)
+                    </button>
+                  </div>
+                </div>
+
+                {dlMode === "single" ? (
+                  <>
+                    <form onSubmit={handleInspectUrl} className="flex flex-col gap-2 sm:flex-row">
+                      <div className="relative flex-1">
+                        <input
+                          type="url"
+                          value={dlUrl}
+                          onChange={(e) => setDlUrl(e.target.value)}
+                          placeholder="https://... (tekan Enter untuk periksa)"
+                          className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                        />
                         <button
                           type="button"
-                          onClick={handleDownloadAllReady}
-                          className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-600"
+                          onClick={() => pasteFromClipboard(setDlUrl)}
+                          className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
                         >
-                          <Download className="h-3.5 w-3.5 text-[#E11D48]" />
-                          Unduh Semua ({readyBatchCount})
+                          <ClipboardPaste className="h-3 w-3" />
+                          Tempel
                         </button>
-                      )}
+                      </div>
                       <button
-                        type="button"
-                        disabled={batchRunning || !batchInput.trim()}
-                        onClick={handleStartBatch}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#E11D48] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                        type="submit"
+                        disabled={dlLoading || !dlUrl.trim()}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
                       >
-                        {batchRunning ? (
+                        {dlLoading ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            Memproses...
+                            Memeriksa...
                           </>
                         ) : (
                           <>
-                            <Layers className="h-3.5 w-3.5" />
-                            Proses Antrean
+                            <Download className="h-3.5 w-3.5" />
+                            Periksa Tautan
                           </>
                         )}
                       </button>
-                    </div>
-                  </div>
+                    </form>
 
-                  {batchItems.length > 0 && (
-                    <div className="divide-y divide-[#27272A] rounded-lg border border-[#27272A] bg-[#09090B]">
-                      {batchItems.map((item) => (
-                        <div
-                          key={item.id}
-                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-medium text-zinc-200">
-                              {item.title ?? item.url}
-                            </p>
-                            {item.error && (
-                              <p className="text-[11px] text-rose-400">{item.error}</p>
-                            )}
-                          </div>
+                    {dlError && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                        {dlError}
+                      </div>
+                    )}
 
-                          <div className="flex items-center gap-2">
-                            {item.status === "waiting" && (
-                              <span className="text-[11px] text-zinc-500">Menunggu</span>
-                            )}
-                            {item.status === "inspecting" && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-300">
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                                Memeriksa...
-                              </span>
-                            )}
-                            {item.status === "ready" && item.downloadHref && (
-                              <a
-                                href={item.downloadHref}
-                                className="inline-flex items-center gap-1 rounded bg-[#E11D48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
-                              >
-                                <Download className="h-3 w-3" />
-                                Siap Unduh
-                              </a>
-                            )}
-                            {item.status === "error" && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-rose-400">
-                                <AlertCircle className="h-3 w-3" />
-                                Gagal
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 2: Ambil Thumbnail HD */}
-          {activeTab === "thumbnail" && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h1 className="text-sm font-semibold text-zinc-100">
-                  Ambil Thumbnail HD
-                </h1>
-                {thumbUrl.trim() && (
-                  <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-300">
-                    {thumbPlatform.name}
-                  </span>
-                )}
-              </div>
-
-              <form onSubmit={handleFetchThumbnails} className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <input
-                    type="url"
-                    value={thumbUrl}
-                    onChange={(e) => setThumbUrl(e.target.value)}
-                    placeholder="https://... (YouTube, TikTok, Instagram, dll)"
-                    className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => pasteFromClipboard(setThumbUrl)}
-                    className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
-                  >
-                    <ClipboardPaste className="h-3 w-3" />
-                    Tempel
-                  </button>
-                </div>
-                <button
-                  type="submit"
-                  disabled={thumbLoading || !thumbUrl.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-                >
-                  {thumbLoading ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Mengambil...
-                    </>
-                  ) : (
-                    <>
-                      <ImageIcon className="h-3.5 w-3.5" />
-                      Ambil Sampul
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {thumbError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {thumbError}
-                </div>
-              )}
-
-              {thumbResult && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <h2 className="text-xs font-semibold text-zinc-100">
-                        {thumbResult.title}
-                      </h2>
-                      {thumbResult.description && (
-                        <p className="line-clamp-2 text-[11px] text-zinc-400">
-                          {thumbResult.description}
-                        </p>
-                      )}
-                      {thumbResult.hashtags.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1">
-                          {thumbResult.hashtags.map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-300"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const text = [
-                          thumbResult.title,
-                          thumbResult.description,
-                          thumbResult.hashtags.join(" "),
-                        ]
-                          .filter(Boolean)
-                          .join("\n\n");
-                        copyText(text, "thumb-meta", "Judul & deskripsi disalin.");
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-700"
-                    >
-                      {copiedId === "thumb-meta" ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      Salin Judul & Deskripsi
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {thumbResult.thumbnails.map((item) => (
-                      <div
-                        key={item.id}
-                        className="flex flex-col overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B]"
-                      >
-                        <div className="relative aspect-video bg-zinc-900">
-                          {item.available ? (
-                            <img
-                              src={item.url}
-                              alt={`${thumbResult.title} - ${item.label}`}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full items-center justify-center font-mono text-[11px] tabular-nums text-zinc-500">
-                              Tidak tersedia (HTTP {item.status || "Err"})
+                    {dlResult && (
+                      <div className="space-y-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                        <div className="flex flex-col gap-3.5 sm:flex-row">
+                          {dlResult.thumbnail && (
+                            <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded border border-[#27272A] bg-zinc-900 sm:w-48">
+                              <img
+                                src={dlResult.thumbnail}
+                                alt={dlResult.title}
+                                className="h-full w-full object-cover"
+                              />
+                              {dlResult.duration && (
+                                <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-100">
+                                  {dlResult.duration}
+                                </span>
+                              )}
                             </div>
                           )}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 p-2.5">
-                          <div>
-                            <p className="text-xs font-medium text-zinc-100">{item.label}</p>
-                            <p className="font-mono text-[10px] tabular-nums text-zinc-400">
-                              {item.resolution} · {item.ext.toUpperCase()}
-                            </p>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                                {dlResult.platform.name}
+                              </span>
+                              <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                {dlResult.engineMode === "local-ytdlp"
+                                  ? "yt-dlp Lokal"
+                                  : "Resolver Web"}
+                              </span>
+                            </div>
+                            <h2 className="line-clamp-2 text-xs font-semibold text-zinc-100">
+                              {dlResult.title}
+                            </h2>
+                            <p className="text-[11px] text-zinc-400">{dlResult.author}</p>
                           </div>
-                          {item.available && (
-                            <a
-                              href={buildDownloadHref(
-                                item.url,
-                                `${thumbResult.title}-${item.label}`,
-                                item.ext,
-                                "direct",
-                                item.resolution
-                              )}
-                              className="inline-flex items-center gap-1 rounded bg-[#E11D48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
-                            >
-                              <Download className="h-3 w-3" />
-                              {item.ext.toUpperCase()}
-                            </a>
-                          )}
                         </div>
+
+                        {dlResult.options.length > 0 ? (
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                            {dlResult.options.map((opt) => (
+                              <a
+                                key={opt.id}
+                                href={buildDownloadHref(
+                                  opt.mediaUrl,
+                                  dlResult.title,
+                                  opt.ext,
+                                  opt.source,
+                                  opt.quality
+                                )}
+                                className="flex items-center justify-between rounded-md border border-[#27272A] bg-[#111113] px-3 py-2 text-xs font-medium text-zinc-100 transition hover:border-[#E11D48]"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  {opt.type === "audio" ? (
+                                    <Music className="h-3.5 w-3.5 text-[#E11D48]" />
+                                  ) : (
+                                    <Download className="h-3.5 w-3.5 text-[#E11D48]" />
+                                  )}
+                                  {opt.label}
+                                </span>
+                                <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                                  {opt.sizeText ?? opt.ext.toUpperCase()}
+                                </span>
+                              </a>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="rounded border border-[#27272A] bg-[#111113] p-2.5 text-xs text-zinc-400">
+                            Tautan unduhan langsung tidak tersedia dari resolver web.
+                          </p>
+                        )}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+                    )}
+                  </>
+                ) : (
+                  /* BATCH MODE WITH STRUCTURED MEDIA CARDS & ZIP EXPORT */
+                  <div className="space-y-3.5">
+                    <textarea
+                      rows={4}
+                      value={batchInput}
+                      onChange={(e) => setBatchInput(e.target.value)}
+                      placeholder="Tempel hingga 10 tautan URL (satu tautan per baris)..."
+                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                    />
 
-          {/* TAB 3: Ekstraktor Transkrip & Subtitle */}
-          {activeTab === "transcript" && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h1 className="text-sm font-semibold text-zinc-100">
-                  Ekstraktor Transkrip & Subtitle (.txt / .srt)
-                </h1>
-                {subUrl.trim() && (
-                  <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-300">
-                    {subPlatform.name}
-                  </span>
-                )}
-              </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-zinc-400">Format:</span>
+                        {(
+                          [
+                            { id: "1080p", label: "MP4 1080p" },
+                            { id: "720p", label: "MP4 720p" },
+                            { id: "mp3", label: "MP3 Audio" },
+                          ] as const
+                        ).map((fmt) => (
+                          <button
+                            key={fmt.id}
+                            type="button"
+                            onClick={() => setBatchFormat(fmt.id)}
+                            className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                              batchFormat === fmt.id
+                                ? "border-[#E11D48] bg-[#09090B] text-white"
+                                : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        ))}
+                      </div>
 
-              <form onSubmit={handleFetchTranscript} className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative flex-1">
-                  <input
-                    type="url"
-                    value={subUrl}
-                    onChange={(e) => setSubUrl(e.target.value)}
-                    placeholder="https://... (prioritas subtitle id, lalu en)"
-                    className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => pasteFromClipboard(setSubUrl)}
-                    className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
-                  >
-                    <ClipboardPaste className="h-3 w-3" />
-                    Tempel
-                  </button>
-                </div>
-                <button
-                  type="submit"
-                  disabled={subLoading || !subUrl.trim()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-                >
-                  {subLoading ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Mengekstrak...
-                    </>
-                  ) : (
-                    <>
-                      <FileText className="h-3.5 w-3.5" />
-                      Ambil Transkrip
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {subError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {subError}
-                </div>
-              )}
-
-              {subResult && (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
-                      <button
-                        type="button"
-                        onClick={() => setSubView("clean")}
-                        className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                          subView === "clean"
-                            ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        Teks Bersih (Paragraf)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSubView("srt")}
-                        className={`rounded px-2.5 py-1 text-xs font-medium transition ${
-                          subView === "srt"
-                            ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        Dengan Timestamp (SRT)
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {readyBatchCount > 0 && (
+                          <button
+                            type="button"
+                            disabled={batchZipping || batchRunning}
+                            onClick={handleDownloadBatchZip}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-zinc-600 disabled:opacity-50"
+                          >
+                            {batchZipping ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#E11D48]" />
+                                Mengemas ZIP...
+                              </>
+                            ) : (
+                              <>
+                                <FileArchive className="h-3.5 w-3.5 text-[#E11D48]" />
+                                Unduh Semua (.ZIP) ({readyBatchCount})
+                              </>
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={batchRunning || !batchInput.trim()}
+                          onClick={handleStartBatch}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-[#E11D48] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                        >
+                          {batchRunning ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Memproses...
+                            </>
+                          ) : (
+                            <>
+                              <Layers className="h-3.5 w-3.5" />
+                              Proses Antrean
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-1 font-mono text-[11px] uppercase text-zinc-400">
-                        Lang: {subResult.language}
-                      </span>
+                    {batchItems.length > 0 && (
+                      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                        {batchItems.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-start gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3"
+                          >
+                            {/* Mini Thumbnail 64x40 */}
+                            <div className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-[#27272A] bg-[#111113]">
+                              {item.thumbnail && !brokenThumbs[item.id] ? (
+                                <img
+                                  src={item.thumbnail}
+                                  alt={item.title || "Thumbnail"}
+                                  onError={() =>
+                                    setBrokenThumbs((prev) => ({
+                                      ...prev,
+                                      [item.id]: true,
+                                    }))
+                                  }
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <Video className="h-4 w-4 text-zinc-600" />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                                  {item.platformName || "Web"}
+                                </span>
+                                {item.duration && (
+                                  <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                                    {item.duration}
+                                  </span>
+                                )}
+                                {item.status === "waiting" && (
+                                  <span className="text-[10px] text-zinc-500">Menunggu</span>
+                                )}
+                                {item.status === "inspecting" && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-300">
+                                    <Loader2 className="h-2.5 w-2.5 animate-spin text-[#E11D48]" />
+                                    Memeriksa...
+                                  </span>
+                                )}
+                                {item.status === "error" && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-rose-400">
+                                    <AlertCircle className="h-2.5 w-2.5" />
+                                    Gagal
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="line-clamp-2 text-xs font-medium text-zinc-100">
+                                {item.title ?? item.url}
+                              </p>
+
+                              {item.error && (
+                                <p className="text-[11px] text-rose-400">{item.error}</p>
+                              )}
+
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {item.status === "ready" && item.downloadHref && (
+                                  <a
+                                    href={item.downloadHref}
+                                    className="inline-flex items-center gap-1 rounded bg-[#E11D48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+                                  >
+                                    <Download className="h-3 w-3" />
+                                    Unduh
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    copyText(item.url, item.id, "Tautan disalin.")
+                                  }
+                                  className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] text-zinc-300 hover:border-zinc-600"
+                                >
+                                  {copiedId === item.id ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                  Salin Tautan
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: Thumbnail HD */}
+            {activeTab === "thumbnail" && (
+              <div className="space-y-4">
+                <form onSubmit={handleFetchThumbnails} className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <input
+                      type="url"
+                      value={thumbUrl}
+                      onChange={(e) => setThumbUrl(e.target.value)}
+                      placeholder="https://... (YouTube, TikTok, Instagram, dll)"
+                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => pasteFromClipboard(setThumbUrl)}
+                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                    >
+                      <ClipboardPaste className="h-3 w-3" />
+                      Tempel
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={thumbLoading || !thumbUrl.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    {thumbLoading ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Mengambil...
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="h-3.5 w-3.5" />
+                        Ambil Sampul ({thumbPlatform.name})
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {thumbError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {thumbError}
+                  </div>
+                )}
+
+                {thumbResult && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <h2 className="text-xs font-semibold text-zinc-100">
+                          {thumbResult.title}
+                        </h2>
+                        {thumbResult.description && (
+                          <p className="line-clamp-2 text-[11px] text-zinc-400">
+                            {thumbResult.description}
+                          </p>
+                        )}
+                        {thumbResult.hashtags.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {thumbResult.hashtags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                              >
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          copyText(
-                            subView === "clean" ? subResult.cleanText : subResult.srtText,
-                            "sub-copy",
-                            "Teks transkrip disalin."
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                        onClick={() => {
+                          const text = [
+                            thumbResult.title,
+                            thumbResult.description,
+                            thumbResult.hashtags.join(" "),
+                          ]
+                            .filter(Boolean)
+                            .join("\n\n");
+                          copyText(text, "thumb-meta", "Judul & deskripsi disalin.");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-700"
                       >
-                        {copiedId === "sub-copy" ? (
+                        {copiedId === "thumb-meta" ? (
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
-                        Salin Teks
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          triggerBlobDownload(
-                            new Blob([subResult.cleanText], {
-                              type: "text/plain;charset=utf-8",
-                            }),
-                            `${subResult.title.slice(0, 40) || "transkrip"}.txt`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
-                      >
-                        <Download className="h-3.5 w-3.5 text-[#E11D48]" />
-                        .TXT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          triggerBlobDownload(
-                            new Blob([subResult.srtText], {
-                              type: "application/x-subrip;charset=utf-8",
-                            }),
-                            `${subResult.title.slice(0, 40) || "subtitle"}.srt`
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-md bg-[#E11D48] px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        .SRT
+                        Salin Judul & Deskripsi
                       </button>
                     </div>
-                  </div>
 
-                  <textarea
-                    readOnly
-                    rows={12}
-                    value={subView === "clean" ? subResult.cleanText : subResult.srtText}
-                    className={`w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed text-zinc-200 focus:outline-none ${
-                      subView === "srt" ? "font-mono tabular-nums" : ""
-                    }`}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 4: Ekstrak & Konversi Audio */}
-          {activeTab === "audio" && (
-            <div className="space-y-4">
-              <h1 className="text-sm font-semibold text-zinc-100">
-                Ekstrak & Konversi Audio
-              </h1>
-
-              <FileDropzone
-                file={audioFile}
-                onFileSelect={(f) => {
-                  setAudioFile(f);
-                  setAudioOutput(null);
-                  setAudioError(null);
-                }}
-              />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-zinc-300">Format</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(["mp3", "wav"] as const).map((fmt) => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        onClick={() => setAudioFormat(fmt)}
-                        className={`rounded-md border py-1.5 text-xs font-semibold uppercase transition ${
-                          audioFormat === fmt
-                            ? "border-[#E11D48] bg-[#09090B] text-white"
-                            : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        .{fmt}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-zinc-300">
-                    Bitrate {audioFormat === "wav" ? "(PCM)" : "MP3"}
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(["128k", "192k", "320k"] as const).map((br) => (
-                      <button
-                        key={br}
-                        type="button"
-                        disabled={audioFormat === "wav"}
-                        onClick={() => setAudioBitrate(br)}
-                        className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition disabled:opacity-40 ${
-                          audioBitrate === br
-                            ? "border-[#E11D48] bg-[#09090B] text-white"
-                            : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {br}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={!audioFile || audioProcessing}
-                onClick={handleConvertAudio}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-              >
-                {audioProcessing ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Memproses...
-                  </>
-                ) : (
-                  <>
-                    <Music className="h-3.5 w-3.5" />
-                    Ekstrak Audio
-                  </>
-                )}
-              </button>
-
-              {audioProcessing && (
-                <ProgressBar progress={audioProgress} label="Mengekstrak audio..." />
-              )}
-
-              {audioError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {audioError}
-                </div>
-              )}
-
-              {audioOutput && (
-                <div className="space-y-2.5">
-                  <audio controls src={audioOutput.url} className="w-full" />
-                  <OutputDownloadCard
-                    title={audioOutput.name}
-                    subtitle={`Ukuran: ${formatFileSize(audioOutput.blob.size)}`}
-                    onDownload={() => triggerBlobDownload(audioOutput.blob, audioOutput.name)}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 5: Potong & Rasio Klip (Studio + Safe Zone 9:16 + Kecepatan + Mute) */}
-          {activeTab === "trim" && (
-            <div className="space-y-4">
-              <h1 className="text-sm font-semibold text-zinc-100">
-                Potong & Rasio Klip
-              </h1>
-
-              <FileDropzone file={trimFile} onFileSelect={handleTrimFileSelect} />
-
-              {trimPreviewUrl && (
-                <div className="space-y-4">
-                  {/* Preview Container with 9:16 Safe Zone Overlay */}
-                  <div className="relative flex justify-center overflow-hidden rounded-lg border border-[#27272A] bg-black">
-                    <div className="relative inline-flex max-h-80 justify-center">
-                      <video
-                        ref={trimVideoRef}
-                        src={trimPreviewUrl}
-                        controls
-                        onLoadedMetadata={(e) => {
-                          const dur = Math.floor(e.currentTarget.duration || 0);
-                          setTrimDuration(dur);
-                          if (dur > 0) setTrimEnd(Math.min(dur, 15));
-                        }}
-                        className="max-h-80 w-auto"
-                      />
-
-                      {/* Safe Zone Overlay when 9:16 is selected */}
-                      {trimAspect === "9:16" && showSafeZone && (
-                        <div className="pointer-events-none absolute inset-0 flex justify-center">
-                          <div className="relative aspect-[9/16] h-full border-x border-dashed border-rose-500/70">
-                            {/* Top bar zone */}
-                            <div className="absolute inset-x-0 top-0 h-[12%] border-b border-rose-400/50 bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium text-rose-200">
-                              Bilah Atas
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {thumbResult.thumbnails.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex flex-col overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B]"
+                        >
+                          <div className="relative aspect-video bg-zinc-900">
+                            {item.available ? (
+                              <img
+                                src={item.url}
+                                alt={`${thumbResult.title} - ${item.label}`}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-full items-center justify-center font-mono text-[11px] tabular-nums text-zinc-500">
+                                Tidak tersedia (HTTP {item.status || "Err"})
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center justify-between gap-2 p-2.5">
+                            <div>
+                              <p className="text-xs font-medium text-zinc-100">{item.label}</p>
+                              <p className="font-mono text-[10px] tabular-nums text-zinc-400">
+                                {item.resolution} · {item.ext.toUpperCase()}
+                              </p>
                             </div>
-                            {/* Right icons zone */}
-                            <div className="absolute bottom-[22%] right-0 top-[38%] w-[18%] border-l border-rose-400/50 bg-rose-500/15 flex items-center justify-center text-[9px] font-medium text-rose-200">
-                              Ikon
-                            </div>
-                            {/* Bottom caption zone */}
-                            <div className="absolute inset-x-0 bottom-0 h-[22%] border-t border-rose-400/50 bg-rose-500/15 px-1.5 py-1 text-[9px] font-medium text-rose-200">
-                              Area Deskripsi & Musik
-                            </div>
+                            {item.available && (
+                              <a
+                                href={buildDownloadHref(
+                                  item.url,
+                                  `${thumbResult.title}-${item.label}`,
+                                  item.ext,
+                                  "direct",
+                                  item.resolution
+                                )}
+                                className="inline-flex items-center gap-1 rounded bg-[#E11D48] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+                              >
+                                <Download className="h-3 w-3" />
+                                {item.ext.toUpperCase()}
+                              </a>
+                            )}
                           </div>
                         </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Time & Aspect Controls */}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <label className="font-medium text-zinc-300">Mulai (dtk)</label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (trimVideoRef.current) {
-                              setTrimStart(Math.floor(trimVideoRef.current.currentTime));
-                            }
-                          }}
-                          className="text-[11px] text-rose-400 hover:underline"
-                        >
-                          Pakai waktu kini
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        min={0}
-                        max={Math.max(0, trimDuration)}
-                        step={0.5}
-                        value={trimStart}
-                        onChange={(e) => setTrimStart(Number(e.target.value))}
-                        className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <label className="font-medium text-zinc-300">Selesai (dtk)</label>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (trimVideoRef.current) {
-                              setTrimEnd(Math.ceil(trimVideoRef.current.currentTime));
-                            }
-                          }}
-                          className="text-[11px] text-rose-400 hover:underline"
-                        >
-                          Pakai waktu kini
-                        </button>
-                      </div>
-                      <input
-                        type="number"
-                        min={0.5}
-                        max={Math.max(1, trimDuration || 3600)}
-                        step={0.5}
-                        value={trimEnd}
-                        onChange={(e) => setTrimEnd(Number(e.target.value))}
-                        className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
-                      />
-                    </div>
-
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-300">Rasio Aspek</label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: "original", label: "Asli" },
-                            { id: "9:16", label: "9:16" },
-                            { id: "1:1", label: "1:1" },
-                          ] as const
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setTrimAspect(opt.id)}
-                            className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
-                              trimAspect === opt.id
-                                ? "border-[#E11D48] bg-[#09090B] text-white"
-                                : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Speed, Mute & Safe Zone Toggles */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-xs font-medium text-zinc-400">
-                        Kecepatan:
-                      </span>
-                      {([0.5, 1, 1.25, 1.5, 2] as const).map((spd) => (
-                        <button
-                          key={spd}
-                          type="button"
-                          onClick={() => setTrimSpeed(spd)}
-                          className={`rounded border px-2 py-1 font-mono text-[11px] tabular-nums transition ${
-                            trimSpeed === spd
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400 hover:text-zinc-200"
-                          }`}
-                        >
-                          {spd === 1 ? "1x Normal" : `${spd}x`}
-                        </button>
                       ))}
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                      {trimAspect === "9:16" && (
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
-                          <input
-                            type="checkbox"
-                            checked={showSafeZone}
-                            onChange={(e) => setShowSafeZone(e.target.checked)}
-                            className="accent-[#E11D48]"
-                          />
-                          Tampilkan Safe Zone 9:16
-                        </label>
-                      )}
-
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
-                        <input
-                          type="checkbox"
-                          checked={trimMute}
-                          onChange={(e) => setTrimMute(e.target.checked)}
-                          className="accent-[#E11D48]"
-                        />
-                        <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
-                        Bisukan Audio (Mute)
-                      </label>
-                    </div>
                   </div>
+                )}
+              </div>
+            )}
 
+            {/* TAB 3: Transkrip & Subtitle */}
+            {activeTab === "transcript" && (
+              <div className="space-y-4">
+                <form onSubmit={handleFetchTranscript} className="flex flex-col gap-2 sm:flex-row">
+                  <div className="relative flex-1">
+                    <input
+                      type="url"
+                      value={subUrl}
+                      onChange={(e) => setSubUrl(e.target.value)}
+                      placeholder="https://... (prioritas subtitle id, lalu en)"
+                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => pasteFromClipboard(setSubUrl)}
+                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                    >
+                      <ClipboardPaste className="h-3 w-3" />
+                      Tempel
+                    </button>
+                  </div>
                   <button
-                    type="button"
-                    disabled={trimProcessing}
-                    onClick={handleTrimAndCrop}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                    type="submit"
+                    disabled={subLoading || !subUrl.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
                   >
-                    {trimProcessing ? (
+                    {subLoading ? (
                       <>
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        Memproses Klip...
+                        Mengekstrak...
                       </>
                     ) : (
                       <>
-                        <Scissors className="h-3.5 w-3.5" />
-                        Ekspor Klip MP4
+                        <FileText className="h-3.5 w-3.5" />
+                        Ambil Transkrip ({subPlatform.name})
                       </>
                     )}
                   </button>
-                </div>
-              )}
+                </form>
 
-              {trimProcessing && (
-                <ProgressBar progress={trimProgress} label="Merender klip..." />
-              )}
-
-              {trimError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {trimError}
-                </div>
-              )}
-
-              {trimOutput && (
-                <div className="space-y-2.5">
-                  <video
-                    controls
-                    src={trimOutput.url}
-                    className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
-                  />
-                  <OutputDownloadCard
-                    title={trimOutput.name}
-                    subtitle={`Ukuran: ${formatFileSize(trimOutput.blob.size)}`}
-                    onDownload={() => triggerBlobDownload(trimOutput.blob, trimOutput.name)}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 6: Kompres Video */}
-          {activeTab === "compress" && (
-            <div className="space-y-4">
-              <h1 className="text-sm font-semibold text-zinc-100">Kompres Video</h1>
-
-              <FileDropzone
-                file={compFile}
-                onFileSelect={(f) => {
-                  setCompFile(f);
-                  setCompOutput(null);
-                  setCompError(null);
-                }}
-              />
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {(
-                  [
-                    { id: "light", title: "Ringan WhatsApp", desc: "~480p · CRF 30" },
-                    { id: "balanced", title: "Seimbang", desc: "~720p · CRF 26" },
-                    { id: "high", title: "Tinggi", desc: "Asli · CRF 22" },
-                  ] as const
-                ).map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => setCompPreset(preset.id)}
-                    className={`rounded-lg border p-3 text-left transition ${
-                      compPreset === preset.id
-                        ? "border-[#E11D48] bg-[#09090B] text-white"
-                        : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:border-zinc-700"
-                    }`}
-                  >
-                    <p className="text-xs font-semibold">{preset.title}</p>
-                    <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
-                      {preset.desc}
-                    </p>
-                  </button>
-                ))}
-              </div>
-
-              <button
-                type="button"
-                disabled={!compFile || compProcessing}
-                onClick={handleCompressVideo}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-              >
-                {compProcessing ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Mengompres...
-                  </>
-                ) : (
-                  <>
-                    <Minimize2 className="h-3.5 w-3.5" />
-                    Kompres Video
-                  </>
+                {subError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {subError}
+                  </div>
                 )}
-              </button>
 
-              {compProcessing && (
-                <ProgressBar progress={compProgress} label="Mengompres video..." />
-              )}
+                {subResult && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setSubView("clean")}
+                          className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                            subView === "clean"
+                              ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          Teks Bersih (Paragraf)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSubView("srt")}
+                          className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                            subView === "srt"
+                              ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          Dengan Timestamp (SRT)
+                        </button>
+                      </div>
 
-              {compError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {compError}
-                </div>
-              )}
-
-              {compFile && compOutput && (
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-center">
-                    <div>
-                      <p className="text-[11px] text-zinc-500">Sebelum</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-zinc-200">
-                        {formatFileSize(compFile.size)}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-1 font-mono text-[11px] uppercase text-zinc-400">
+                          Lang: {subResult.language}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            copyText(
+                              subView === "clean" ? subResult.cleanText : subResult.srtText,
+                              "sub-copy",
+                              "Teks transkrip disalin."
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                        >
+                          {copiedId === "sub-copy" ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          Salin Teks
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerBlobDownload(
+                              new Blob([subResult.cleanText], {
+                                type: "text/plain;charset=utf-8",
+                              }),
+                              `${sanitizeFilename(subResult.title, "transkrip")}.txt`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#E11D48]" />
+                          .TXT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            triggerBlobDownload(
+                              new Blob([subResult.srtText], {
+                                type: "application/x-subrip;charset=utf-8",
+                              }),
+                              `${sanitizeFilename(subResult.title, "subtitle")}.srt`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-[#E11D48] px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          .SRT
+                        </button>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-[11px] text-zinc-500">Sesudah</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-zinc-100">
-                        {formatFileSize(compOutput.blob.size)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-zinc-500">Hemat</p>
-                      <p className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
-                        {savedPercent}%
-                      </p>
+
+                    <textarea
+                      readOnly
+                      rows={12}
+                      value={subView === "clean" ? subResult.cleanText : subResult.srtText}
+                      className={`w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed text-zinc-200 focus:outline-none ${
+                        subView === "srt" ? "font-mono tabular-nums" : ""
+                      }`}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 4: Ekstrak Audio */}
+            {activeTab === "audio" && (
+              <div className="space-y-4">
+                <FileDropzone
+                  file={audioFile}
+                  onFileSelect={(f) => {
+                    setAudioFile(f);
+                    setAudioOutput(null);
+                    setAudioError(null);
+                  }}
+                />
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Format</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["mp3", "wav"] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => setAudioFormat(fmt)}
+                          className={`rounded-md border py-1.5 text-xs font-semibold uppercase transition ${
+                            audioFormat === fmt
+                              ? "border-[#E11D48] bg-[#09090B] text-white"
+                              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          .{fmt}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <OutputDownloadCard
-                    title={compOutput.name}
-                    subtitle={`Hemat ${formatFileSize(savedBytes)} (${savedPercent}%)`}
-                    onDownload={() => triggerBlobDownload(compOutput.blob, compOutput.name)}
-                  />
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">
+                      Bitrate {audioFormat === "wav" ? "(PCM)" : "MP3"}
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(["128k", "192k", "320k"] as const).map((br) => (
+                        <button
+                          key={br}
+                          type="button"
+                          disabled={audioFormat === "wav"}
+                          onClick={() => setAudioBitrate(br)}
+                          className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition disabled:opacity-40 ${
+                            audioBitrate === br
+                              ? "border-[#E11D48] bg-[#09090B] text-white"
+                              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {br}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
 
-          {/* TAB 7: Video ke GIF & Frame */}
-          {activeTab === "gif" && (
-            <div className="space-y-4">
-              <h1 className="text-sm font-semibold text-zinc-100">
-                Video ke GIF & Frame
-              </h1>
+                <button
+                  type="button"
+                  disabled={!audioFile || audioProcessing}
+                  onClick={handleConvertAudio}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {audioProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <Music className="h-3.5 w-3.5" />
+                      Ekstrak Audio
+                    </>
+                  )}
+                </button>
 
-              <FileDropzone file={gifFile} onFileSelect={handleGifFileSelect} />
+                {audioProcessing && (
+                  <ProgressBar progress={audioProgress} label="Mengekstrak audio..." />
+                )}
 
-              {gifPreviewUrl && (
-                <div className="space-y-4">
-                  <video
-                    ref={gifVideoRef}
-                    src={gifPreviewUrl}
-                    controls
-                    onLoadedMetadata={(e) => {
-                      const dur = Math.floor(e.currentTarget.duration || 0);
-                      setGifDuration(dur);
-                      if (dur > 0) setGifEnd(Math.min(dur, 4));
-                    }}
-                    className="max-h-80 w-full rounded-lg border border-[#27272A] bg-black"
-                  />
+                {audioError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {audioError}
+                  </div>
+                )}
 
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-300">Mulai (dtk)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={Math.max(0, gifDuration)}
-                        step={0.5}
-                        value={gifStart}
-                        onChange={(e) => setGifStart(Number(e.target.value))}
-                        className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
-                      />
+                {audioOutput && (
+                  <div className="space-y-2.5">
+                    <audio controls src={audioOutput.url} className="w-full" />
+                    <OutputDownloadCard
+                      title={audioOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(audioOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(audioOutput.blob, audioOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 5: Potong & Rasio 9:16 */}
+            {activeTab === "trim" && (
+              <div className="space-y-4">
+                <FileDropzone file={trimFile} onFileSelect={handleTrimFileSelect} />
+
+                {trimPreviewUrl && (
+                  <div className="space-y-4">
+                    <div className="relative flex justify-center overflow-hidden rounded-lg border border-[#27272A] bg-black">
+                      <div className="relative inline-flex max-h-80 justify-center">
+                        <video
+                          ref={trimVideoRef}
+                          src={trimPreviewUrl}
+                          controls
+                          onLoadedMetadata={(e) => {
+                            const dur = Math.floor(e.currentTarget.duration || 0);
+                            setTrimDuration(dur);
+                            if (dur > 0) setTrimEnd(Math.min(dur, 15));
+                          }}
+                          className="max-h-80 w-auto"
+                        />
+
+                        {trimAspect === "9:16" && showSafeZone && (
+                          <div className="pointer-events-none absolute inset-0 flex justify-center">
+                            <div className="relative aspect-[9/16] h-full border-x border-dashed border-rose-500/70">
+                              <div className="absolute inset-x-0 top-0 h-[12%] border-b border-rose-400/50 bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-medium text-rose-200">
+                                Bilah Atas
+                              </div>
+                              <div className="absolute bottom-[22%] right-0 top-[38%] flex w-[18%] items-center justify-center border-l border-rose-400/50 bg-rose-500/15 text-[9px] font-medium text-rose-200">
+                                Ikon
+                              </div>
+                              <div className="absolute inset-x-0 bottom-0 h-[22%] border-t border-rose-400/50 bg-rose-500/15 px-1.5 py-1 text-[9px] font-medium text-rose-200">
+                                Area Deskripsi
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-300">Selesai (dtk)</label>
-                      <input
-                        type="number"
-                        min={0.5}
-                        max={Math.max(1, gifDuration || 60)}
-                        step={0.5}
-                        value={gifEnd}
-                        onChange={(e) => setGifEnd(Number(e.target.value))}
-                        className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium text-zinc-300">FPS</label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {([10, 15] as const).map((fps) => (
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <label className="font-medium text-zinc-300">Mulai (dtk)</label>
                           <button
-                            key={fps}
                             type="button"
-                            onClick={() => setGifFps(fps)}
-                            className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
-                              gifFps === fps
-                                ? "border-[#E11D48] bg-[#09090B] text-white"
-                                : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                            onClick={() => {
+                              if (trimVideoRef.current) {
+                                setTrimStart(Math.floor(trimVideoRef.current.currentTime));
+                              }
+                            }}
+                            className="text-[11px] text-rose-400 hover:underline"
+                          >
+                            Pakai waktu kini
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, trimDuration)}
+                          step={0.5}
+                          value={trimStart}
+                          onChange={(e) => setTrimStart(Number(e.target.value))}
+                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs">
+                          <label className="font-medium text-zinc-300">Selesai (dtk)</label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (trimVideoRef.current) {
+                                setTrimEnd(Math.ceil(trimVideoRef.current.currentTime));
+                              }
+                            }}
+                            className="text-[11px] text-rose-400 hover:underline"
+                          >
+                            Pakai waktu kini
+                          </button>
+                        </div>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={Math.max(1, trimDuration || 3600)}
+                          step={0.5}
+                          value={trimEnd}
+                          onChange={(e) => setTrimEnd(Number(e.target.value))}
+                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-zinc-300">Rasio Aspek</label>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {(
+                            [
+                              { id: "original", label: "Asli" },
+                              { id: "9:16", label: "9:16" },
+                              { id: "1:1", label: "1:1" },
+                            ] as const
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setTrimAspect(opt.id)}
+                              className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
+                                trimAspect === opt.id
+                                  ? "border-[#E11D48] bg-[#09090B] text-white"
+                                  : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 text-xs font-medium text-zinc-400">
+                          Kecepatan:
+                        </span>
+                        {([0.5, 1, 1.25, 1.5, 2] as const).map((spd) => (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => setTrimSpeed(spd)}
+                            className={`rounded border px-2 py-1 font-mono text-[11px] tabular-nums transition ${
+                              trimSpeed === spd
+                                ? "border-[#E11D48] bg-[#111113] text-white"
+                                : "border-[#27272A] bg-[#111113] text-zinc-400 hover:text-zinc-200"
                             }`}
                           >
-                            {fps} FPS
+                            {spd === 1 ? "1x Normal" : `${spd}x`}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        {trimAspect === "9:16" && (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                            <input
+                              type="checkbox"
+                              checked={showSafeZone}
+                              onChange={(e) => setShowSafeZone(e.target.checked)}
+                              className="accent-[#E11D48]"
+                            />
+                            Tampilkan Safe Zone 9:16
+                          </label>
+                        )}
+
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                          <input
+                            type="checkbox"
+                            checked={trimMute}
+                            onChange={(e) => setTrimMute(e.target.checked)}
+                            className="accent-[#E11D48]"
+                          />
+                          <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                          Bisukan Audio (Mute)
+                        </label>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={trimProcessing}
+                      onClick={handleTrimAndCrop}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                    >
+                      {trimProcessing ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Memproses Klip...
+                        </>
+                      ) : (
+                        <>
+                          <Scissors className="h-3.5 w-3.5" />
+                          Ekspor Klip MP4
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                {trimProcessing && (
+                  <ProgressBar progress={trimProgress} label="Merender klip..." />
+                )}
+
+                {trimError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {trimError}
+                  </div>
+                )}
+
+                {trimOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={trimOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={trimOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(trimOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(trimOutput.blob, trimOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 6: Kompres Video */}
+            {activeTab === "compress" && (
+              <div className="space-y-4">
+                <FileDropzone
+                  file={compFile}
+                  onFileSelect={(f) => {
+                    setCompFile(f);
+                    setCompOutput(null);
+                    setCompError(null);
+                  }}
+                />
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {(
+                    [
+                      { id: "light", title: "Ringan WhatsApp", desc: "~480p · CRF 30" },
+                      { id: "balanced", title: "Seimbang", desc: "~720p · CRF 26" },
+                      { id: "high", title: "Tinggi", desc: "Asli · CRF 22" },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setCompPreset(preset.id)}
+                      className={`rounded-lg border p-3 text-left transition ${
+                        compPreset === preset.id
+                          ? "border-[#E11D48] bg-[#09090B] text-white"
+                          : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:border-zinc-700"
+                      }`}
+                    >
+                      <p className="text-xs font-semibold">{preset.title}</p>
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
+                        {preset.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!compFile || compProcessing}
+                  onClick={handleCompressVideo}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {compProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Mengompres...
+                    </>
+                  ) : (
+                    <>
+                      <Minimize2 className="h-3.5 w-3.5" />
+                      Kompres Video
+                    </>
+                  )}
+                </button>
+
+                {compProcessing && (
+                  <ProgressBar progress={compProgress} label="Mengompres video..." />
+                )}
+
+                {compError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {compError}
+                  </div>
+                )}
+
+                {compFile && compOutput && (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-center">
+                      <div>
+                        <p className="text-[11px] text-zinc-500">Sebelum</p>
+                        <p className="font-mono text-xs font-semibold tabular-nums text-zinc-200">
+                          {formatFileSize(compFile.size)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-zinc-500">Sesudah</p>
+                        <p className="font-mono text-xs font-semibold tabular-nums text-zinc-100">
+                          {formatFileSize(compOutput.blob.size)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-zinc-500">Hemat</p>
+                        <p className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
+                          {savedPercent}%
+                        </p>
+                      </div>
+                    </div>
+                    <OutputDownloadCard
+                      title={compOutput.name}
+                      subtitle={`Hemat ${formatFileSize(savedBytes)} (${savedPercent}%)`}
+                      onDownload={() => triggerBlobDownload(compOutput.blob, compOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 7: GIF & Tangkap Frame */}
+            {activeTab === "gif" && (
+              <div className="space-y-4">
+                <FileDropzone file={gifFile} onFileSelect={handleGifFileSelect} />
+
+                {gifPreviewUrl && (
+                  <div className="space-y-4">
+                    <video
+                      ref={gifVideoRef}
+                      src={gifPreviewUrl}
+                      controls
+                      onLoadedMetadata={(e) => {
+                        const dur = Math.floor(e.currentTarget.duration || 0);
+                        setGifDuration(dur);
+                        if (dur > 0) setGifEnd(Math.min(dur, 4));
+                      }}
+                      className="max-h-80 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-zinc-300">Mulai (dtk)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={Math.max(0, gifDuration)}
+                          step={0.5}
+                          value={gifStart}
+                          onChange={(e) => setGifStart(Number(e.target.value))}
+                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-zinc-300">Selesai (dtk)</label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={Math.max(1, gifDuration || 60)}
+                          step={0.5}
+                          value={gifEnd}
+                          onChange={(e) => setGifEnd(Number(e.target.value))}
+                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-zinc-300">FPS</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {([10, 15] as const).map((fps) => (
+                            <button
+                              key={fps}
+                              type="button"
+                              onClick={() => setGifFps(fps)}
+                              className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
+                                gifFps === fps
+                                  ? "border-[#E11D48] bg-[#09090B] text-white"
+                                  : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                              }`}
+                            >
+                              {fps} FPS
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={gifProcessing}
+                        onClick={handleExportGif}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                      >
+                        {gifProcessing ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Membuat GIF...
+                          </>
+                        ) : (
+                          <>
+                            <Film className="h-3.5 w-3.5" />
+                            Ekspor .GIF
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCaptureFrame}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:border-zinc-600"
+                      >
+                        <Camera className="h-3.5 w-3.5 text-[#E11D48]" />
+                        Tangkap Frame HD (.PNG)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {gifProcessing && (
+                  <ProgressBar progress={gifProgress} label="Mengonversi ke GIF..." />
+                )}
+
+                {gifError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {gifError}
+                  </div>
+                )}
+
+                {gifOutput && (
+                  <div className="space-y-2.5">
+                    <img
+                      src={gifOutput.url}
+                      alt={gifOutput.name}
+                      className="max-h-72 rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={gifOutput.name}
+                      subtitle={`GIF · ${formatFileSize(gifOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(gifOutput.blob, gifOutput.name)}
+                    />
+                  </div>
+                )}
+
+                {frameOutput && (
+                  <div className="space-y-2.5">
+                    <img
+                      src={frameOutput.url}
+                      alt={frameOutput.name}
+                      className="max-h-72 rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={frameOutput.name}
+                      subtitle={`PNG · ${formatFileSize(frameOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(frameOutput.blob, frameOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 8: Ganti & Gabung Audio */}
+            {activeTab === "mux" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FileDropzone
+                    file={muxVideoFile}
+                    onFileSelect={(f) => {
+                      setMuxVideoFile(f);
+                      setMuxOutput(null);
+                      setMuxError(null);
+                    }}
+                    accept="video/*,.mp4,.mov,.webm"
+                    label="Pilih berkas Video (.mp4, .mov, .webm)"
+                  />
+                  <FileDropzone
+                    file={muxAudioFile}
+                    onFileSelect={(f) => {
+                      setMuxAudioFile(f);
+                      setMuxOutput(null);
+                      setMuxError(null);
+                    }}
+                    accept="audio/*,.mp3,.wav,.m4a"
+                    label="Pilih berkas Audio (.mp3, .wav, .m4a)"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-zinc-300">Suara Video Asli</span>
+                      <span className="font-mono tabular-nums text-zinc-200">{muxVideoVol}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={muxVideoVol}
+                      onChange={(e) => setMuxVideoVol(Number(e.target.value))}
+                      className="w-full accent-[#E11D48]"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-zinc-300">Suara Audio Baru</span>
+                      <span className="font-mono tabular-nums text-zinc-200">{muxAudioVol}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={150}
+                      value={muxAudioVol}
+                      onChange={(e) => setMuxAudioVol(Number(e.target.value))}
+                      className="w-full accent-[#E11D48]"
+                    />
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={muxShortest}
+                      onChange={(e) => setMuxShortest(e.target.checked)}
+                      className="accent-[#E11D48]"
+                    />
+                    Potong sesuai durasi video (-shortest)
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!muxVideoFile || !muxAudioFile || muxProcessing}
+                  onClick={handleMuxVideoAudio}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {muxProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Menggabungkan...
+                    </>
+                  ) : (
+                    <>
+                      <Sliders className="h-3.5 w-3.5" />
+                      Gabung ke .MP4
+                    </>
+                  )}
+                </button>
+
+                {muxProcessing && (
+                  <ProgressBar progress={muxProgress} label="Mencampur trek audio..." />
+                )}
+
+                {muxError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {muxError}
+                  </div>
+                )}
+
+                {muxOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={muxOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={muxOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(muxOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(muxOutput.blob, muxOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 9: Watermark & Bersih Metadata */}
+            {activeTab === "watermark" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FileDropzone
+                    file={wmVideoFile}
+                    onFileSelect={(f) => {
+                      setWmVideoFile(f);
+                      setWmOutput(null);
+                      setWmError(null);
+                    }}
+                    label="Pilih berkas Video (.mp4, .mov, .webm)"
+                  />
+                  <FileDropzone
+                    file={wmImageFile}
+                    onFileSelect={(f) => {
+                      setWmImageFile(f);
+                      setWmOutput(null);
+                      setWmError(null);
+                    }}
+                    accept="image/png,image/webp,.png,.webp"
+                    label="Opsional: Logo Watermark (.png / .webp)"
+                  />
+                </div>
+
+                <div className="space-y-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-300">Posisi Logo</label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: "top-left", label: "Kiri Atas" },
+                            { id: "top-right", label: "Kanan Atas" },
+                            { id: "bottom-left", label: "Kiri Bawah" },
+                            { id: "bottom-right", label: "Kanan Bawah" },
+                          ] as const
+                        ).map((pos) => (
+                          <button
+                            key={pos.id}
+                            type="button"
+                            disabled={!wmImageFile}
+                            onClick={() => setWmPosition(pos.id)}
+                            className={`rounded border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                              wmPosition === pos.id
+                                ? "border-[#E11D48] bg-[#111113] text-white"
+                                : "border-[#27272A] bg-[#111113] text-zinc-400"
+                            }`}
+                          >
+                            {pos.label}
                           </button>
                         ))}
                       </div>
                     </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-zinc-300">Skala Lebar</span>
+                        <span className="font-mono tabular-nums text-zinc-200">{wmScale}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={30}
+                        disabled={!wmImageFile}
+                        value={wmScale}
+                        onChange={(e) => setWmScale(Number(e.target.value))}
+                        className="w-full accent-[#E11D48] disabled:opacity-40"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex justify-between text-xs">
+                        <span className="text-zinc-300">Opasitas</span>
+                        <span className="font-mono tabular-nums text-zinc-200">{wmOpacity}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={30}
+                        max={100}
+                        disabled={!wmImageFile}
+                        value={wmOpacity}
+                        onChange={(e) => setWmOpacity(Number(e.target.value))}
+                        className="w-full accent-[#E11D48] disabled:opacity-40"
+                      />
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      disabled={gifProcessing}
-                      onClick={handleExportGif}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
-                    >
-                      {gifProcessing ? (
-                        <>
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          Membuat GIF...
-                        </>
-                      ) : (
-                        <>
-                          <Film className="h-3.5 w-3.5" />
-                          Ekspor .GIF
-                        </>
-                      )}
-                    </button>
+                  <label className="inline-flex cursor-pointer items-center gap-2 border-t border-[#27272A] pt-3 text-xs text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={wmStripMeta}
+                      onChange={(e) => setWmStripMeta(e.target.checked)}
+                      className="accent-[#E11D48]"
+                    />
+                    Hapus Metadata EXIF, Lokasi & Jejak Perangkat (-map_metadata -1)
+                  </label>
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={handleCaptureFrame}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:border-zinc-600"
-                    >
-                      <Camera className="h-3.5 w-3.5 text-[#E11D48]" />
-                      Tangkap Frame HD (.PNG)
-                    </button>
+                <button
+                  type="button"
+                  disabled={!wmVideoFile || wmProcessing}
+                  onClick={handleWatermarkProcess}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {wmProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Memproses...
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Proses & Ekspor .MP4
+                    </>
+                  )}
+                </button>
+
+                {wmProcessing && (
+                  <ProgressBar progress={wmProgress} label="Menerapkan watermark & membersihkan metadata..." />
+                )}
+
+                {wmError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {wmError}
+                  </div>
+                )}
+
+                {wmOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={wmOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={wmOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(wmOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(wmOutput.blob, wmOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 10: Kolase Split-Screen */}
+            {activeTab === "split" && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <FileDropzone
+                    file={splitVideoA}
+                    onFileSelect={(f) => {
+                      setSplitVideoA(f);
+                      setSplitOutput(null);
+                      setSplitError(null);
+                    }}
+                    label="Video A (Kiri / Atas)"
+                  />
+                  <FileDropzone
+                    file={splitVideoB}
+                    onFileSelect={(f) => {
+                      setSplitVideoB(f);
+                      setSplitOutput(null);
+                      setSplitError(null);
+                    }}
+                    label="Video B (Kanan / Bawah)"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Tata Letak</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSplitLayout("hstack")}
+                        className={`rounded-md border px-3 py-2 text-xs font-medium transition ${
+                          splitLayout === "hstack"
+                            ? "border-[#E11D48] bg-[#111113] text-white"
+                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                        }`}
+                      >
+                        Kiri–Kanan (hstack)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSplitLayout("vstack")}
+                        className={`rounded-md border px-3 py-2 text-xs font-medium transition ${
+                          splitLayout === "vstack"
+                            ? "border-[#E11D48] bg-[#111113] text-white"
+                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                        }`}
+                      >
+                        Atas–Bawah 9:16 (vstack)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Sumber Audio</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: "a", label: "Video A" },
+                          { id: "b", label: "Video B" },
+                          { id: "both", label: "Gabung" },
+                        ] as const
+                      ).map((src) => (
+                        <button
+                          key={src.id}
+                          type="button"
+                          onClick={() => setSplitAudioSource(src.id)}
+                          className={`rounded-md border px-2.5 py-2 text-xs font-medium transition ${
+                            splitAudioSource === src.id
+                              ? "border-[#E11D48] bg-[#111113] text-white"
+                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                          }`}
+                        >
+                          {src.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              )}
 
-              {gifProcessing && (
-                <ProgressBar progress={gifProgress} label="Mengonversi ke GIF..." />
-              )}
+                <button
+                  type="button"
+                  disabled={!splitVideoA || !splitVideoB || splitProcessing}
+                  onClick={handleSplitScreen}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {splitProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Merender Kolase...
+                    </>
+                  ) : (
+                    <>
+                      <Columns2 className="h-3.5 w-3.5" />
+                      Buat Split-Screen .MP4
+                    </>
+                  )}
+                </button>
 
-              {gifError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
-                  {gifError}
-                </div>
-              )}
+                {splitProcessing && (
+                  <ProgressBar progress={splitProgress} label="Menggabungkan dua video..." />
+                )}
 
-              {gifOutput && (
-                <div className="space-y-2.5">
-                  <img
-                    src={gifOutput.url}
-                    alt={gifOutput.name}
-                    className="max-h-72 rounded-lg border border-[#27272A] bg-black"
-                  />
-                  <OutputDownloadCard
-                    title={gifOutput.name}
-                    subtitle={`GIF · ${formatFileSize(gifOutput.blob.size)}`}
-                    onDownload={() => triggerBlobDownload(gifOutput.blob, gifOutput.name)}
-                  />
-                </div>
-              )}
+                {splitError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {splitError}
+                  </div>
+                )}
 
-              {frameOutput && (
-                <div className="space-y-2.5">
-                  <img
-                    src={frameOutput.url}
-                    alt={frameOutput.name}
-                    className="max-h-72 rounded-lg border border-[#27272A] bg-black"
-                  />
-                  <OutputDownloadCard
-                    title={frameOutput.name}
-                    subtitle={`PNG · ${formatFileSize(frameOutput.blob.size)}`}
-                    onDownload={() => triggerBlobDownload(frameOutput.blob, frameOutput.name)}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      </main>
+                {splitOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={splitOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={splitOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(splitOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(splitOutput.blob, splitOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </main>
+      </div>
 
       {/* Drawer Riwayat */}
       {historyOpen && (
@@ -2080,7 +2917,7 @@ export default function SimpanKlipApp() {
         </div>
       )}
 
-      {/* Toast Status (Pojok Kanan Bawah) */}
+      {/* Toast Status */}
       {toast && (
         <div
           role="status"

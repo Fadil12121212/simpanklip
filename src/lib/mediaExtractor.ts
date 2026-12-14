@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import { detectPlatform, PlatformInfo } from "./platforms";
+import { detectPlatform, PlatformInfo, sanitizeFilename } from "./platforms";
+export { sanitizeFilename };
 
 export interface DownloadOption {
   id: string;
@@ -38,21 +39,6 @@ export interface PageMetaResult {
 
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-
-/**
- * Sanitizes a filename into a clean ASCII slug without unsafe characters.
- */
-export function sanitizeFilename(rawName: string, fallback = "simpanklip-media"): string {
-  const cleaned = rawName
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-zA-Z0-9\s\-_]/g, "")
-    .trim()
-    .replace(/\s+/g, "-")
-    .slice(0, 72);
-
-  return cleaned || fallback;
-}
 
 /**
  * Formats seconds into MM:SS or HH:MM:SS.

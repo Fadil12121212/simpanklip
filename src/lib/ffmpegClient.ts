@@ -387,3 +387,270 @@ export function captureVideoFrameAsPng(
     }, "image/png");
   });
 }
+
+export async function muxVideoAudio(
+  videoFile: File,
+  audioFile: File,
+  options: { videoVolume: number; audioVolume: number; shortest: boolean },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const videoIn = `v-${uid}.${getFileExtension(videoFile.name)}`;
+  const audioIn = `a-${uid}.${getFileExtension(audioFile.name, "mp3")}`;
+  const outputName = `mux-${uid}.mp4`;
+
+  const vVol = Math.max(0, options.videoVolume / 100).toFixed(2);
+  const aVol = Math.max(0, options.audioVolume / 100).toFixed(2);
+
+  try {
+    onProgress?.(5);
+    await Promise.all([
+      ffmpeg.writeFile(videoIn, await fetchFile(videoFile)),
+      ffmpeg.writeFile(audioIn, await fetchFile(audioFile)),
+    ]);
+
+    let exitCode = 1;
+
+    if (options.videoVolume > 0) {
+      const amixArgs = [
+        "-i",
+        videoIn,
+        "-i",
+        audioIn,
+        "-filter_complex",
+        `[0:a]volume=${vVol}[a0];[1:a]volume=${aVol}[a1];[a0][a1]amix=inputs=2:duration=${
+          options.shortest ? "first" : "longest"
+        }:dropout_transition=2[aout]`,
+        "-map",
+        "0:v:0",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        ...(options.shortest ? ["-shortest"] : []),
+        "-movflags",
+        "+faststart",
+        outputName,
+      ];
+      exitCode = await ffmpeg.exec(amixArgs);
+    }
+
+    // Fallback if video has no original audio track or videoVolume === 0
+    if (exitCode !== 0) {
+      const replaceArgs = [
+        "-i",
+        videoIn,
+        "-i",
+        audioIn,
+        "-filter_complex",
+        `[1:a]volume=${aVol}[aout]`,
+        "-map",
+        "0:v:0",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        ...(options.shortest ? ["-shortest"] : []),
+        "-movflags",
+        "+faststart",
+        outputName,
+      ];
+      exitCode = await ffmpeg.exec(replaceArgs);
+    }
+
+    if (exitCode !== 0) {
+      throw new Error("Gagal menggabungkan video dan audio.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await safeDeleteFile(ffmpeg, videoIn);
+    await safeDeleteFile(ffmpeg, audioIn);
+    await safeDeleteFile(ffmpeg, outputName);
+  }
+}
+
+export type WatermarkPosition =
+  | "top-left"
+  | "top-right"
+  | "bottom-left"
+  | "bottom-right";
+
+export async function applyWatermarkOrCleanMetadata(
+  videoFile: File,
+  options: {
+    watermarkFile?: File | null;
+    position: WatermarkPosition;
+    scalePercent: number;
+    opacityPercent: number;
+    stripMetadata: boolean;
+  },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const videoIn = `wm-v-${uid}.${getFileExtension(videoFile.name)}`;
+  const wmIn = options.watermarkFile
+    ? `wm-img-${uid}.${getFileExtension(options.watermarkFile.name, "png")}`
+    : null;
+  const outputName = `wm-out-${uid}.mp4`;
+
+  const posMap: Record<WatermarkPosition, string> = {
+    "top-left": "16:16",
+    "top-right": "W-w-16:16",
+    "bottom-left": "16:H-h-16",
+    "bottom-right": "W-w-16:H-h-16",
+  };
+
+  try {
+    onProgress?.(5);
+    await ffmpeg.writeFile(videoIn, await fetchFile(videoFile));
+
+    const args: string[] = ["-i", videoIn];
+
+    if (options.watermarkFile && wmIn) {
+      await ffmpeg.writeFile(wmIn, await fetchFile(options.watermarkFile));
+      const scaleRatio = Math.min(0.4, Math.max(0.05, options.scalePercent / 100)).toFixed(2);
+      const alpha = Math.min(1, Math.max(0.1, options.opacityPercent / 100)).toFixed(2);
+      const overlayPos = posMap[options.position];
+
+      args.push(
+        "-i",
+        wmIn,
+        "-filter_complex",
+        `[1:v][0:v]scale2ref=w=iw*${scaleRatio}:h=-1[wm][base];[wm]format=rgba,colorchannelmixer=aa=${alpha}[wm_a];[base][wm_a]overlay=${overlayPos},scale=trunc(iw/2)*2:trunc(ih/2)*2[vout]`,
+        "-map",
+        "[vout]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "22",
+        "-c:a",
+        "copy"
+      );
+    } else {
+      args.push("-c", "copy");
+    }
+
+    if (options.stripMetadata) {
+      args.push("-map_metadata", "-1");
+    }
+
+    args.push("-movflags", "+faststart", outputName);
+
+    const exitCode = await ffmpeg.exec(args);
+    if (exitCode !== 0) {
+      throw new Error("Gagal memproses watermark atau metadata.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await safeDeleteFile(ffmpeg, videoIn);
+    if (wmIn) await safeDeleteFile(ffmpeg, wmIn);
+    await safeDeleteFile(ffmpeg, outputName);
+  }
+}
+
+export async function createSplitScreenVideo(
+  videoA: File,
+  videoB: File,
+  options: { layout: "hstack" | "vstack"; audioSource: "a" | "b" | "both" },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const inA = `split-a-${uid}.${getFileExtension(videoA.name)}`;
+  const inB = `split-b-${uid}.${getFileExtension(videoB.name)}`;
+  const outputName = `split-out-${uid}.mp4`;
+
+  const w = options.layout === "hstack" ? 640 : 720;
+  const h = options.layout === "hstack" ? 720 : 640;
+  const stackFilter = options.layout === "hstack" ? "hstack=inputs=2" : "vstack=inputs=2";
+  const videoGraph = `[0:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1[v0];[1:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1[v1];[v0][v1]${stackFilter}[vout]`;
+
+  try {
+    onProgress?.(5);
+    await Promise.all([
+      ffmpeg.writeFile(inA, await fetchFile(videoA)),
+      ffmpeg.writeFile(inB, await fetchFile(videoB)),
+    ]);
+
+    let exitCode = 1;
+    if (options.audioSource === "both") {
+      exitCode = await ffmpeg.exec([
+        "-i",
+        inA,
+        "-i",
+        inB,
+        "-filter_complex",
+        `${videoGraph};[0:a][1:a]amix=inputs=2:duration=shortest[aout]`,
+        "-map",
+        "[vout]",
+        "-map",
+        "[aout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "24",
+        "-c:a",
+        "aac",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        outputName,
+      ]);
+    }
+
+    if (exitCode !== 0) {
+      const audioMap = options.audioSource === "b" ? "1:a?" : "0:a?";
+      exitCode = await ffmpeg.exec([
+        "-i",
+        inA,
+        "-i",
+        inB,
+        "-filter_complex",
+        videoGraph,
+        "-map",
+        "[vout]",
+        "-map",
+        audioMap,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "24",
+        "-c:a",
+        "aac",
+        "-shortest",
+        "-movflags",
+        "+faststart",
+        outputName,
+      ]);
+    }
+
+    if (exitCode !== 0) {
+      throw new Error("Gagal membuat kolase split-screen.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await safeDeleteFile(ffmpeg, inA);
+    await safeDeleteFile(ffmpeg, inB);
+    await safeDeleteFile(ffmpeg, outputName);
+  }
+}

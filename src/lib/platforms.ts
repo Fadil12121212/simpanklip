@@ -218,3 +218,18 @@ export function extractYouTubeVideoId(rawUrl: string): string | null {
 
   return null;
 }
+
+/**
+ * Sanitizes a filename into a clean ASCII slug without unsafe characters.
+ */
+export function sanitizeFilename(rawName: string, fallback = "simpanklip-media"): string {
+  const cleaned = rawName
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\s\-_]/g, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .slice(0, 72);
+
+  return cleaned || fallback;
+}
