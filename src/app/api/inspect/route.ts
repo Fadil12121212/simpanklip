@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { detectPlatform, validateSafePublicUrl } from "@/lib/platforms";
+import { validateSafePublicUrl } from "@/lib/platforms";
 import {
-  DownloadOption,
+  extractWithWebFallback,
   extractWithYtDlp,
-  fetchPageMetadata,
   isYtDlpAvailable,
-  resolveWithOpenSourceApi,
+  resolveCanonicalUrl,
 } from "@/lib/mediaExtractor";
 
 export async function GET() {
@@ -34,57 +33,25 @@ export async function POST(req: NextRequest) {
   }
 
   const targetUrl = validation.url.toString();
-  const platform = detectPlatform(validation.url);
 
   // 1. Prioritas 1: Mode Lokal yt-dlp
   const ytdlpReady = await isYtDlpAvailable();
   if (ytdlpReady) {
-    const ytdlpResult = await extractWithYtDlp(targetUrl);
+    const canonical = (await resolveCanonicalUrl(targetUrl)) ?? targetUrl;
+    const ytdlpResult = await extractWithYtDlp(canonical);
     if (ytdlpResult) {
       return NextResponse.json(ytdlpResult);
     }
   }
 
-  // 2. Prioritas 2: Fallback Resolver API & OpenGraph / oEmbed
-  const [resolverOptions, meta] = await Promise.all([
-    resolveWithOpenSourceApi(targetUrl),
-    fetchPageMetadata(targetUrl),
-  ]);
-
-  const options: DownloadOption[] = [...resolverOptions];
-
-  if (options.length === 0 && meta.videoUrl) {
-    options.push({
-      id: "og-video",
-      label: "MP4 (Sumber Halaman)",
-      quality: "720p",
-      ext: "mp4",
-      type: "video",
-      mediaUrl: meta.videoUrl,
-      source: "direct",
-    });
-  }
-
-  if (options.length === 0 && meta.images.length === 0 && meta.title === "Media Tanpa Judul") {
+  // 2. Prioritas 2: Jalur Cloud/Web (TikWM, Multi-Resolver, oEmbed, OpenGraph)
+  const webResult = await extractWithWebFallback(targetUrl);
+  if (!webResult.ok) {
     return NextResponse.json(
-      {
-        error:
-          "Media tidak tersedia, bersifat privat, atau dibatasi oleh platform untuk tautan ini.",
-      },
-      { status: 422 }
+      { error: webResult.error },
+      { status: webResult.status }
     );
   }
 
-  return NextResponse.json({
-    url: targetUrl,
-    platform,
-    engineMode: ytdlpReady ? "local-ytdlp" : "web-fallback",
-    title: meta.title,
-    author: meta.author,
-    thumbnail: meta.images[0] ?? null,
-    duration: null,
-    description: meta.description,
-    hashtags: meta.hashtags,
-    options,
-  });
+  return NextResponse.json(webResult.data);
 }

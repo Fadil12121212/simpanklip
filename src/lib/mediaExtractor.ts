@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import { detectPlatform, PlatformInfo, sanitizeFilename } from "./platforms";
+import { detectPlatform, PlatformInfo, sanitizeFilename, validateSafePublicUrl } from "./platforms";
 export { sanitizeFilename };
 
 export interface DownloadOption {
@@ -40,6 +40,19 @@ export interface PageMetaResult {
 const DEFAULT_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const GENERIC_BLOCKED_TITLES = new Set([
+  "tiktok - make your day",
+  "tiktok",
+  "instagram",
+  "x",
+  "twitter",
+  "log in",
+  "sign in",
+  "login",
+  "just a moment...",
+  "media tanpa judul",
+]);
+
 /**
  * Formats seconds into MM:SS or HH:MM:SS.
  */
@@ -60,6 +73,47 @@ function formatBytesText(bytes: number | null | undefined): string | undefined {
   const mb = bytes / (1024 * 1024);
   if (mb >= 1) return `${mb.toFixed(1)} MB`;
   return `${Math.round(bytes / 1024)} KB`;
+}
+
+/**
+ * Follows HTTP 301/302 redirects on short URLs (vt.tiktok.com, fb.watch, t.co, youtu.be)
+ * and re-validates the resolved URL against SSRF rules.
+ */
+export async function resolveCanonicalUrl(rawUrl: string): Promise<string | null> {
+  const initialCheck = validateSafePublicUrl(rawUrl);
+  if (!initialCheck.valid) return null;
+
+  const cleanInput = initialCheck.url.toString();
+  try {
+    let res = await fetch(cleanInput, {
+      method: "HEAD",
+      redirect: "follow",
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        "User-Agent": DEFAULT_USER_AGENT,
+      },
+    });
+
+    if (res.status === 405 || res.status === 403 || res.status === 400) {
+      res = await fetch(cleanInput, {
+        method: "GET",
+        redirect: "follow",
+        signal: AbortSignal.timeout(8000),
+        headers: {
+          "User-Agent": DEFAULT_USER_AGENT,
+        },
+      });
+    }
+
+    const finalUrl = res.url || cleanInput;
+    const finalCheck = validateSafePublicUrl(finalUrl);
+    if (!finalCheck.valid) {
+      return null;
+    }
+    return finalCheck.url.toString();
+  } catch {
+    return cleanInput;
+  }
 }
 
 function testExecutable(binPath: string, versionFlag: string): Promise<boolean> {
@@ -164,9 +218,6 @@ export function resolveFfmpegBinary(): Promise<string | null> {
   return resolveBinaryPath("ffmpeg");
 }
 
-/**
- * Checks whether local `yt-dlp` binary is available via WinGet Links or system PATH.
- */
 export async function isYtDlpAvailable(): Promise<boolean> {
   return (await resolveYtDlpBinary()) !== null;
 }
@@ -386,6 +437,21 @@ export async function fetchPageMetadata(targetUrl: string): Promise<PageMetaResu
         if (data.author_name) author = data.author_name;
         if (data.thumbnail_url) images.add(data.thumbnail_url);
       }
+    } else if (platform.id === "twitter") {
+      const res = await fetch(
+        `https://publish.twitter.com/oembed?url=${encodeURIComponent(targetUrl)}`,
+        { signal: AbortSignal.timeout(6000) }
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          author_name?: string;
+          html?: string;
+        };
+        if (data.author_name) {
+          author = data.author_name;
+          if (!title) title = `Postingan oleh ${data.author_name}`;
+        }
+      }
     }
   } catch {
     // Continue to HTML OpenGraph scraping
@@ -455,6 +521,111 @@ export async function fetchPageMetadata(targetUrl: string): Promise<PageMetaResu
   };
 }
 
+interface TikWmResponse {
+  code?: number;
+  msg?: string;
+  data?: {
+    title?: string;
+    cover?: string;
+    origin_cover?: string;
+    duration?: number;
+    hdplay?: string;
+    play?: string;
+    music?: string;
+    hd_size?: number;
+    size?: number;
+    author?: {
+      nickname?: string;
+      unique_id?: string;
+    };
+  };
+}
+
+/**
+ * Dedicated cloud extractor for TikTok URLs via TikWM public API.
+ */
+export async function extractTikTokViaTikWm(
+  canonicalUrl: string
+): Promise<InspectedMedia | null> {
+  try {
+    const res = await fetch(
+      `https://www.tikwm.com/api/?url=${encodeURIComponent(canonicalUrl)}&hd=1`,
+      {
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          "User-Agent": DEFAULT_USER_AGENT,
+          Accept: "application/json",
+        },
+      }
+    );
+
+    if (!res.ok) return null;
+    const json = (await res.json()) as TikWmResponse;
+    if (json.code !== 0 || !json.data) return null;
+
+    const d = json.data;
+    const options: DownloadOption[] = [];
+
+    if (d.hdplay) {
+      options.push({
+        id: "tikwm-hd",
+        label: "MP4 HD (Tanpa Watermark)",
+        quality: "1080p",
+        ext: "mp4",
+        type: "video",
+        mediaUrl: d.hdplay,
+        source: "direct",
+        sizeText: formatBytesText(d.hd_size),
+      });
+    }
+
+    if (d.play) {
+      options.push({
+        id: "tikwm-sd",
+        label: "MP4 SD (Tanpa Watermark)",
+        quality: "720p",
+        ext: "mp4",
+        type: "video",
+        mediaUrl: d.play,
+        source: "direct",
+        sizeText: formatBytesText(d.size),
+      });
+    }
+
+    if (d.music) {
+      options.push({
+        id: "tikwm-mp3",
+        label: "MP3 Audio",
+        quality: "audio",
+        ext: "mp3",
+        type: "audio",
+        mediaUrl: d.music,
+        source: "direct",
+      });
+    }
+
+    if (options.length === 0) return null;
+
+    const title = d.title?.trim() || "Video TikTok";
+    const hashtags = Array.from(new Set(title.match(/#[\p{L}\p{N}_]+/gu) ?? [])).slice(0, 15);
+
+    return {
+      url: canonicalUrl,
+      platform: detectPlatform(canonicalUrl),
+      engineMode: "web-fallback",
+      title,
+      author: d.author?.nickname || d.author?.unique_id || "TikTok",
+      thumbnail: d.cover || d.origin_cover || null,
+      duration: formatDuration(d.duration),
+      description: title,
+      hashtags,
+      options,
+    };
+  } catch {
+    return null;
+  }
+}
+
 interface CobaltApiResponse {
   status?: string;
   url?: string;
@@ -462,12 +633,13 @@ interface CobaltApiResponse {
 }
 
 /**
- * Queries open-source Cobalt resolver endpoints with a 10s timeout as fallback.
+ * Queries rotating open-source Cobalt resolver endpoints with a 10s timeout.
  */
 export async function resolveWithOpenSourceApi(targetUrl: string): Promise<DownloadOption[]> {
   const endpoints = [
     "https://api.cobalt.tools/",
     "https://cobalt-api.kwiatekmiki.com/",
+    "https://co.wuk.sh/api/json",
   ];
 
   for (const endpoint of endpoints) {
@@ -525,4 +697,78 @@ export async function resolveWithOpenSourceApi(targetUrl: string): Promise<Downl
   }
 
   return [];
+}
+
+/**
+ * Full cloud/web extraction pipeline used when local yt-dlp is unavailable.
+ */
+export async function extractWithWebFallback(
+  rawUrl: string
+): Promise<{ ok: true; data: InspectedMedia } | { ok: false; error: string; status: number }> {
+  const canonicalUrl = await resolveCanonicalUrl(rawUrl);
+  if (!canonicalUrl) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Tautan tidak valid atau mengarah ke jaringan lokal yang diblokir.",
+    };
+  }
+
+  const platform = detectPlatform(canonicalUrl);
+
+  // 1. Dedicated TikTok extractor (TikWM)
+  if (platform.id === "tiktok") {
+    const tikwmResult = await extractTikTokViaTikWm(canonicalUrl);
+    if (tikwmResult) {
+      return { ok: true, data: tikwmResult };
+    }
+  }
+
+  // 2. Multi-instance resolver + oEmbed / OpenGraph metadata
+  const [resolverOptions, meta] = await Promise.all([
+    resolveWithOpenSourceApi(canonicalUrl),
+    fetchPageMetadata(canonicalUrl),
+  ]);
+
+  const options: DownloadOption[] = [...resolverOptions];
+
+  if (options.length === 0 && meta.videoUrl) {
+    options.push({
+      id: "og-video",
+      label: "MP4 (Sumber Halaman)",
+      quality: "720p",
+      ext: "mp4",
+      type: "video",
+      mediaUrl: meta.videoUrl,
+      source: "direct",
+    });
+  }
+
+  const normalizedTitle = meta.title.trim().toLowerCase();
+  const isGenericBlocked = GENERIC_BLOCKED_TITLES.has(normalizedTitle);
+
+  if (options.length === 0 && (isGenericBlocked || meta.images.length === 0)) {
+    return {
+      ok: false,
+      status: 422,
+      error:
+        "Tautan ini memerlukan sesi lokal atau sedang dibatasi oleh platform.",
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      url: canonicalUrl,
+      platform,
+      engineMode: "web-fallback",
+      title: meta.title,
+      author: meta.author,
+      thumbnail: meta.images[0] ?? null,
+      duration: null,
+      description: meta.description,
+      hashtags: meta.hashtags,
+      options,
+    },
+  };
 }

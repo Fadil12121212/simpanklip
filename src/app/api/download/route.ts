@@ -17,6 +17,19 @@ const CONTENT_TYPES: Record<string, string> = {
   png: "image/png",
 };
 
+function getCdnReferer(targetUrl: URL): string {
+  const host = targetUrl.hostname.toLowerCase();
+  if (host.includes("tikwm.com")) return "https://www.tikwm.com/";
+  if (host.includes("tiktok")) return "https://www.tiktok.com/";
+  if (host.includes("instagram") || host.includes("fbcdn")) {
+    return "https://www.instagram.com/";
+  }
+  if (host.includes("twimg.com") || host.includes("twitter") || host.includes("x.com")) {
+    return "https://x.com/";
+  }
+  return `${targetUrl.origin}/`;
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
   const mediaUrl = searchParams.get("mediaUrl") ?? "";
@@ -43,7 +56,7 @@ export async function GET(req: NextRequest) {
     ]);
     if (!ytdlpBin) {
       return NextResponse.json(
-        { error: "Mesin lokal yt-dlp tidak ditemukan di sistem." },
+        { error: "Mesin lokal tidak tersedia di sistem." },
         { status: 400 }
       );
     }
@@ -96,13 +109,15 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Pengaliran dari URL media publik
+  // Pengaliran dari URL media publik / CDN sosial (tikwm, tiktokcdn, cdninstagram, twimg, dll)
   try {
     const upstream = await fetch(targetUrl, {
       signal: AbortSignal.timeout(30000),
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        Referer: getCdnReferer(validation.url),
+        Accept: "*/*",
       },
     });
 
