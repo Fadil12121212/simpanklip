@@ -109,8 +109,7 @@ export async function POST(req: NextRequest) {
   if (!ytdlpBin) {
     return NextResponse.json(
       {
-        error:
-          "yt-dlp lokal tidak ditemukan. Pastikan Mode Lokal aktif untuk mengekstrak transkrip.",
+        error: "Transkrip tidak tersedia untuk tautan ini.",
       },
       { status: 400 }
     );

@@ -69,7 +69,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Tautan tidak dapat diakses, bersifat privat, atau dibatasi oleh platform. Jika Anda menjalankan secara lokal, pasang yt-dlp agar ekstraksi multi-platform berjalan penuh.",
+          "Media tidak tersedia, bersifat privat, atau dibatasi oleh platform untuk tautan ini.",
       },
       { status: 422 }
     );

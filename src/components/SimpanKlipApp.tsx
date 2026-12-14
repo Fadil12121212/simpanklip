@@ -21,7 +21,6 @@ import {
   Film,
   History,
   Image as ImageIcon,
-  Info,
   Layers,
   Loader2,
   Menu,
@@ -234,7 +233,6 @@ export default function SimpanKlipApp() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isDark, setIsDark] = useState(true);
   const [engineMode, setEngineMode] = useState<"local" | "web">("web");
-  const [isVercelEnv, setIsVercelEnv] = useState(false);
   const [ytdlpVersion, setYtdlpVersion] = useState<string | null>(null);
   const [updatingEngine, setUpdatingEngine] = useState(false);
 
@@ -431,7 +429,6 @@ export default function SimpanKlipApp() {
         (
           data: {
             mode?: "local" | "web";
-            isVercel?: boolean;
             ytdlpVersion?: string | null;
           } | null
         ) => {
@@ -439,7 +436,6 @@ export default function SimpanKlipApp() {
           if (data.mode === "local" || data.mode === "web") {
             setEngineMode(data.mode);
           }
-          setIsVercelEnv(Boolean(data.isVercel));
           setYtdlpVersion(data.ytdlpVersion ?? null);
         }
       )
@@ -1362,21 +1358,17 @@ export default function SimpanKlipApp() {
         </div>
       </div>
 
-      {/* Bottom Engine Status Card */}
+      {/* Bottom Sidebar Footer */}
       <div className="border-t border-[var(--border-subtle)] p-3.5">
-        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
-              <span className="text-xs font-medium text-[var(--text-primary)]">
-                {engineMode === "local"
-                  ? "Mode Lokal"
-                  : isVercelEnv
-                  ? "Mode Vercel"
-                  : "Mode Web"}
-              </span>
-            </div>
-            {engineMode === "local" && !isVercelEnv && (
+        {engineMode === "local" ? (
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  Mode Lokal
+                </span>
+              </div>
               <button
                 type="button"
                 disabled={updatingEngine}
@@ -1389,12 +1381,26 @@ export default function SimpanKlipApp() {
                 />
                 Perbarui
               </button>
+            </div>
+            {ytdlpVersion && (
+              <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
+                yt-dlp {ytdlpVersion}
+              </p>
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
-            {ytdlpVersion ? `yt-dlp ${ytdlpVersion}` : "Fallback OpenGraph/Web"}
+        ) : (
+          <p className="px-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            Proses olah video berjalan langsung di perangkat Anda • Dibuat oleh{" "}
+            <a
+              href="https://github.com/Fadil12121212"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-[var(--text-primary)] underline-offset-2 hover:underline"
+            >
+              mrfdl
+            </a>
           </p>
-        </div>
+        )}
       </div>
     </div>
   );
@@ -1512,14 +1518,6 @@ export default function SimpanKlipApp() {
             {/* TAB 1: Unduh Media */}
             {activeTab === "download" && (
               <div className="space-y-4">
-                {engineMode !== "local" && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)]">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
-                    <p>
-                      Berjalan di <strong>Mode Web</strong>. Ekstraksi resolusi tinggi (1080p) berjalan optimal di <strong>Mode Lokal</strong> (dengan <code className="text-[var(--text-primary)]">yt-dlp</code>), sedangkan seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
-                    </p>
-                  </div>
-                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-[var(--text-primary)]">Mode Ekstraksi</span>
@@ -1624,11 +1622,6 @@ export default function SimpanKlipApp() {
                               <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]">
                                 {dlResult.platform.name}
                               </span>
-                              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                                {dlResult.engineMode === "local-ytdlp"
-                                  ? "yt-dlp Lokal"
-                                  : "Resolver Web"}
-                              </span>
                             </div>
                             <h2 className="line-clamp-2 text-xs font-semibold text-[var(--text-primary)]">
                               {dlResult.title}
@@ -1667,7 +1660,7 @@ export default function SimpanKlipApp() {
                           </div>
                         ) : (
                           <p className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--text-secondary)]">
-                            Tautan unduhan langsung tidak tersedia dari resolver web.
+                            Media tidak tersedia untuk tautan ini.
                           </p>
                         )}
                       </div>
@@ -1994,14 +1987,6 @@ export default function SimpanKlipApp() {
             {/* TAB 3: Transkrip & Subtitle */}
             {activeTab === "transcript" && (
               <div className="space-y-4">
-                {engineMode !== "local" && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)]">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
-                    <p>
-                      Ekstraksi transkrip penuh memerlukan <strong>Mode Lokal</strong> (<code className="text-[var(--text-primary)]">yt-dlp</code>). Seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
-                    </p>
-                  </div>
-                )}
                 <form onSubmit={handleFetchTranscript} className="flex flex-col gap-2 sm:flex-row">
                   <div className="relative flex-1">
                     <input
