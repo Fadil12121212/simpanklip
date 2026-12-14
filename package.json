@@ -2,6 +2,14 @@
   "name": "simpanklip",
   "version": "0.1.0",
   "private": true,
+  "author": {
+    "name": "mrfdl",
+    "url": "https://github.com/Fadil12121212"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Fadil12121212/simpanklip.git"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

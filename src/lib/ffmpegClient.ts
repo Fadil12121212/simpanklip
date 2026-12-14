@@ -577,7 +577,8 @@ export async function createSplitScreenVideo(
   const w = options.layout === "hstack" ? 640 : 720;
   const h = options.layout === "hstack" ? 720 : 640;
   const stackFilter = options.layout === "hstack" ? "hstack=inputs=2" : "vstack=inputs=2";
-  const videoGraph = `[0:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1[v0];[1:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},setsar=1[v1];[v0][v1]${stackFilter}[vout]`;
+  const normFilter = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,format=yuv420p`;
+  const videoGraph = `[0:v]${normFilter}[v0];[1:v]${normFilter}[v1];[v0][v1]${stackFilter}[vout]`;
 
   try {
     onProgress?.(5);

@@ -1237,7 +1237,7 @@ export default function SimpanKlipApp() {
               </button>
 
               <a
-                href="https://github.com/mrfdl"
+                href="https://github.com/Fadil12121212"
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
