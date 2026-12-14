@@ -1,0 +1,120 @@
+import { spawn } from "node:child_process";
+import { NextRequest, NextResponse } from "next/server";
+import { validateSafePublicUrl } from "@/lib/platforms";
+import { isYtDlpAvailable, sanitizeFilename } from "@/lib/mediaExtractor";
+
+const ALLOWED_EXTS = new Set(["mp4", "mp3", "jpg", "png"]);
+
+const CONTENT_TYPES: Record<string, string> = {
+  mp4: "video/mp4",
+  mp3: "audio/mpeg",
+  jpg: "image/jpeg",
+  png: "image/png",
+};
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = req.nextUrl;
+  const mediaUrl = searchParams.get("mediaUrl") ?? "";
+  const rawFilename = searchParams.get("filename") ?? "simpanklip-media";
+  const rawExt = (searchParams.get("ext") ?? "mp4").toLowerCase();
+  const source = searchParams.get("source") ?? "direct";
+  const quality = searchParams.get("quality") ?? "720p";
+
+  const ext = ALLOWED_EXTS.has(rawExt) ? rawExt : "mp4";
+  const safeName = sanitizeFilename(rawFilename);
+
+  const validation = validateSafePublicUrl(mediaUrl);
+  if (!validation.valid) {
+    return NextResponse.json({ error: validation.error }, { status: 400 });
+  }
+
+  const targetUrl = validation.url.toString();
+
+  // Streaming langsung via yt-dlp lokal jika source=ytdlp
+  if (source === "ytdlp") {
+    const available = await isYtDlpAvailable();
+    if (!available) {
+      return NextResponse.json(
+        { error: "Mesin lokal yt-dlp tidak ditemukan di sistem." },
+        { status: 400 }
+      );
+    }
+
+    const args = ["--no-warnings", "--no-playlist", "-o", "-"];
+    if (ext === "mp3") {
+      args.push("-f", "bestaudio[ext=m4a]/bestaudio/best");
+    } else {
+      const heightNum = Number.parseInt(quality.replace(/\D/g, ""), 10) || 720;
+      args.push(
+        "-f",
+        `best[height<=${heightNum}][ext=mp4]/best[height<=${heightNum}]/best`
+      );
+    }
+    args.push(targetUrl);
+
+    const child = spawn("yt-dlp", args, {
+      shell: false,
+      windowsHide: true,
+    });
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        child.stdout.on("data", (chunk: Buffer) => {
+          controller.enqueue(new Uint8Array(chunk));
+        });
+        child.stdout.on("end", () => {
+          controller.close();
+        });
+        child.on("error", (err) => {
+          controller.error(err);
+        });
+      },
+      cancel() {
+        child.kill();
+      },
+    });
+
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": CONTENT_TYPES[ext] ?? "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${safeName}.${ext}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
+  // Pengaliran dari URL media publik
+  try {
+    const upstream = await fetch(targetUrl, {
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      },
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      return NextResponse.json(
+        {
+          error: `Gagal mengunduh berkas dari sumber (HTTP ${upstream.status}).`,
+        },
+        { status: 502 }
+      );
+    }
+
+    return new NextResponse(upstream.body, {
+      status: 200,
+      headers: {
+        "Content-Type": CONTENT_TYPES[ext] ?? "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${safeName}.${ext}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch {
+    return NextResponse.json(
+      { error: "Koneksi ke URL media gagal atau melebihi batas waktu." },
+      { status: 504 }
+    );
+  }
+}
