@@ -3,11 +3,16 @@
 import JSZip from "jszip";
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  AudioWaveform,
   Camera,
+  Captions,
   Check,
   CheckCircle2,
   ClipboardPaste,
   Columns2,
+  Combine,
   Copy,
   Cpu,
   Download,
@@ -16,6 +21,7 @@ import {
   Film,
   History,
   Image as ImageIcon,
+  Info,
   Layers,
   Loader2,
   Menu,
@@ -26,6 +32,7 @@ import {
   ShieldCheck,
   Sliders,
   Trash2,
+  Upload,
   User,
   Video,
   VolumeX,
@@ -37,11 +44,14 @@ import type { InspectedMedia } from "@/lib/mediaExtractor";
 import type { ThumbnailVariant } from "@/app/api/thumbnail/route";
 import {
   applyWatermarkOrCleanMetadata,
+  audioToWaveformVideo,
+  burnSubtitlesToVideo,
   captureVideoFrameAsPng,
   ClipSpeed,
   compressVideoWithFFmpeg,
   createSplitScreenVideo,
   extractAudioWithFFmpeg,
+  mergeVideoClips,
   muxVideoAudio,
   trimAndCropVideoWithFFmpeg,
   videoToGifWithFFmpeg,
@@ -65,7 +75,10 @@ type TabId =
   | "gif"
   | "mux"
   | "watermark"
-  | "split";
+  | "split"
+  | "burn"
+  | "waveform"
+  | "merge";
 
 type BatchFormat = "1080p" | "720p" | "mp3";
 type BatchStatus = "waiting" | "inspecting" | "ready" | "error";
@@ -192,6 +205,24 @@ const STUDIO_TOOLS: ToolNavItem[] = [
     desc: "Gabungkan dua video berdampingan (hstack) atau atas-bawah 9:16 (vstack).",
     icon: Columns2,
   },
+  {
+    id: "burn",
+    label: "Burn-in Subtitle",
+    desc: "Tempelkan takarir .srt secara permanen (hardsub) ke dalam berkas video .mp4.",
+    icon: Captions,
+  },
+  {
+    id: "waveform",
+    label: "Audio ke Waveform",
+    desc: "Ubah berkas audio menjadi video .mp4 beranimasi gelombang suara (showwaves).",
+    icon: AudioWaveform,
+  },
+  {
+    id: "merge",
+    label: "Gabung Beberapa Klip",
+    desc: "Satukan 2 hingga 5 klip video dengan normalisasi resolusi dan audio otomatis.",
+    icon: Combine,
+  },
 ];
 
 const ALL_TOOLS = [...ACQUISITION_TOOLS, ...STUDIO_TOOLS];
@@ -200,6 +231,7 @@ export default function SimpanKlipApp() {
   const [activeTab, setActiveTab] = useState<TabId>("download");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [engineMode, setEngineMode] = useState<"local" | "web">("web");
+  const [isVercelEnv, setIsVercelEnv] = useState(false);
   const [ytdlpVersion, setYtdlpVersion] = useState<string | null>(null);
   const [updatingEngine, setUpdatingEngine] = useState(false);
 
@@ -329,6 +361,41 @@ export default function SimpanKlipApp() {
     null
   );
 
+  // Tab 11: Burn-in Subtitle (Hardsub)
+  const [burnVideoFile, setBurnVideoFile] = useState<File | null>(null);
+  const [burnSrtText, setBurnSrtText] = useState("");
+  const [burnAlignment, setBurnAlignment] = useState<2 | 5>(2);
+  const [burnFontSize, setBurnFontSize] = useState<"small" | "medium" | "large">("medium");
+  const [burnProcessing, setBurnProcessing] = useState(false);
+  const [burnProgress, setBurnProgress] = useState(0);
+  const [burnError, setBurnError] = useState<string | null>(null);
+  const [burnOutput, setBurnOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+
+  // Tab 12: Audio ke Waveform
+  const [waveAudioFile, setWaveAudioFile] = useState<File | null>(null);
+  const [waveAspect, setWaveAspect] = useState<"16:9" | "9:16">("16:9");
+  const [waveMode, setWaveMode] = useState<"line" | "point" | "cline">("cline");
+  const [waveColor, setWaveColor] = useState<"#E11D48" | "#FFFFFF" | "#38BDF8">("#E11D48");
+  const [waveProcessing, setWaveProcessing] = useState(false);
+  const [waveProgress, setWaveProgress] = useState(0);
+  const [waveError, setWaveError] = useState<string | null>(null);
+  const [waveOutput, setWaveOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+
+  // Tab 13: Gabung Beberapa Klip
+  const [mergeFiles, setMergeFiles] = useState<File[]>([]);
+  const [mergeAspect, setMergeAspect] = useState<"16:9" | "9:16">("16:9");
+  const [mergeProcessing, setMergeProcessing] = useState(false);
+  const [mergeProgress, setMergeProgress] = useState(0);
+  const [mergeError, setMergeError] = useState<string | null>(null);
+  const [mergeOutput, setMergeOutput] = useState<{ blob: Blob; url: string; name: string } | null>(
+    null
+  );
+  const mergeInputRef = useRef<HTMLInputElement>(null);
+
   const activeTool = useMemo(
     () => ALL_TOOLS.find((t) => t.id === activeTab) ?? ALL_TOOLS[0],
     [activeTab]
@@ -353,35 +420,47 @@ export default function SimpanKlipApp() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [historyOpen, mobileNavOpen]);
 
-  const fetchSystemStatus = useCallback(async () => {
-    try {
-      const res = await fetch("/api/system/status");
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        mode?: "local" | "web";
-        ytdlpVersion?: string | null;
-      };
-      if (data.mode === "local" || data.mode === "web") {
-        setEngineMode(data.mode);
-      }
-      setYtdlpVersion(data.ytdlpVersion ?? null);
-    } catch {
-      setEngineMode("web");
-    }
-  }, []);
-
   useEffect(() => {
-    void fetchSystemStatus();
-    try {
-      const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as HistoryItem[];
-        if (Array.isArray(parsed)) setHistory(parsed.slice(0, 15));
+    let active = true;
+    fetch("/api/system/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          data: {
+            mode?: "local" | "web";
+            isVercel?: boolean;
+            ytdlpVersion?: string | null;
+          } | null
+        ) => {
+          if (!active || !data) return;
+          if (data.mode === "local" || data.mode === "web") {
+            setEngineMode(data.mode);
+          }
+          setIsVercelEnv(Boolean(data.isVercel));
+          setYtdlpVersion(data.ytdlpVersion ?? null);
+        }
+      )
+      .catch(() => {
+        if (active) setEngineMode("web");
+      });
+
+    Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved) as HistoryItem[];
+          if (Array.isArray(parsed)) setHistory(parsed.slice(0, 15));
+        }
+      } catch {
+        // Ignore storage errors
       }
-    } catch {
-      // Ignore storage errors
-    }
-  }, [fetchSystemStatus]);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleUpdateEngine() {
     setUpdatingEngine(true);
@@ -1058,6 +1137,128 @@ export default function SimpanKlipApp() {
     }
   }
 
+  // Tab 11: Burn-in Subtitle
+  async function handleBurnSubtitles() {
+    if (!burnVideoFile || !burnSrtText.trim()) return;
+    setBurnError(null);
+    setBurnProcessing(true);
+    setBurnProgress(0);
+    if (burnOutput?.url) URL.revokeObjectURL(burnOutput.url);
+    setBurnOutput(null);
+
+    try {
+      const blob = await burnSubtitlesToVideo(
+        burnVideoFile,
+        burnSrtText,
+        { alignment: burnAlignment, fontSize: burnFontSize },
+        setBurnProgress
+      );
+      const baseName = burnVideoFile.name.replace(/\.[^.]+$/, "");
+      const outName = `${baseName}-hardsub.mp4`;
+      setBurnOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Burn-in Subtitle",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `Video ${outName} selesai dirender.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal menempelkan subtitle.";
+      setBurnError(msg);
+      notify("error", msg);
+    } finally {
+      setBurnProcessing(false);
+    }
+  }
+
+  // Tab 12: Audio ke Waveform
+  async function handleAudioWaveform() {
+    if (!waveAudioFile) return;
+    setWaveError(null);
+    setWaveProcessing(true);
+    setWaveProgress(0);
+    if (waveOutput?.url) URL.revokeObjectURL(waveOutput.url);
+    setWaveOutput(null);
+
+    try {
+      const blob = await audioToWaveformVideo(
+        waveAudioFile,
+        { aspect: waveAspect, mode: waveMode, color: waveColor },
+        setWaveProgress
+      );
+      const baseName = waveAudioFile.name.replace(/\.[^.]+$/, "");
+      const outName = `${baseName}-waveform.mp4`;
+      setWaveOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Audio Waveform",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `Video ${outName} selesai dibuat.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal membuat waveform.";
+      setWaveError(msg);
+      notify("error", msg);
+    } finally {
+      setWaveProcessing(false);
+    }
+  }
+
+  // Tab 13: Gabung Beberapa Klip
+  function handleAddMergeFiles(fileList: FileList | null) {
+    if (!fileList) return;
+    const incoming = Array.from(fileList);
+    setMergeFiles((prev) => [...prev, ...incoming].slice(0, 5));
+    setMergeError(null);
+  }
+
+  function moveMergeClip(index: number, direction: -1 | 1) {
+    setMergeFiles((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
+  }
+
+  async function handleMergeClips() {
+    if (mergeFiles.length < 2) return;
+    setMergeError(null);
+    setMergeProcessing(true);
+    setMergeProgress(0);
+    if (mergeOutput?.url) URL.revokeObjectURL(mergeOutput.url);
+    setMergeOutput(null);
+
+    try {
+      const blob = await mergeVideoClips(
+        mergeFiles,
+        { aspect: mergeAspect },
+        setMergeProgress
+      );
+      const outName = `gabungan-${mergeFiles.length}klip-${Date.now()
+        .toString()
+        .slice(-4)}.mp4`;
+      setMergeOutput({ blob, url: URL.createObjectURL(blob), name: outName });
+      pushHistory({
+        tool: "Gabung Klip",
+        title: outName,
+        url: outName,
+        platform: "Lokal",
+      });
+      notify("success", `${mergeFiles.length} klip berhasil digabung.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal menggabungkan klip.";
+      setMergeError(msg);
+      notify("error", msg);
+    } finally {
+      setMergeProcessing(false);
+    }
+  }
+
   const savedBytes =
     compFile && compOutput ? Math.max(0, compFile.size - compOutput.blob.size) : 0;
   const savedPercent =
@@ -1123,7 +1324,7 @@ export default function SimpanKlipApp() {
                   SimpanKlip
                 </span>
                 <span className="rounded border border-[#27272A] bg-[#111113] px-1 py-0.5 font-mono text-[9px] tabular-nums text-zinc-400">
-                  v2.0
+                  v2.5
                 </span>
               </div>
               <p className="text-[10px] text-zinc-500">Media & Video Studio</p>
@@ -1153,21 +1354,27 @@ export default function SimpanKlipApp() {
             <div className="flex items-center gap-1.5">
               <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
               <span className="text-xs font-medium text-zinc-200">
-                {engineMode === "local" ? "Mode Lokal" : "Mode Web"}
+                {engineMode === "local"
+                  ? "Mode Lokal"
+                  : isVercelEnv
+                  ? "Mode Vercel"
+                  : "Mode Web"}
               </span>
             </div>
-            <button
-              type="button"
-              disabled={updatingEngine || engineMode !== "local"}
-              onClick={handleUpdateEngine}
-              title="Perbarui Mesin (yt-dlp -U)"
-              className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-zinc-600 disabled:opacity-40"
-            >
-              <RefreshCw
-                className={`h-2.5 w-2.5 ${updatingEngine ? "animate-spin text-[#E11D48]" : ""}`}
-              />
-              Perbarui
-            </button>
+            {engineMode === "local" && !isVercelEnv && (
+              <button
+                type="button"
+                disabled={updatingEngine}
+                onClick={handleUpdateEngine}
+                title="Perbarui Mesin (yt-dlp -U)"
+                className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-zinc-600 disabled:opacity-40"
+              >
+                <RefreshCw
+                  className={`h-2.5 w-2.5 ${updatingEngine ? "animate-spin text-[#E11D48]" : ""}`}
+                />
+                Perbarui
+              </button>
+            )}
           </div>
           <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-zinc-500">
             {ytdlpVersion ? `yt-dlp ${ytdlpVersion}` : "Fallback OpenGraph/Web"}
@@ -1280,6 +1487,14 @@ export default function SimpanKlipApp() {
             {/* TAB 1: Unduh Media */}
             {activeTab === "download" && (
               <div className="space-y-4">
+                {engineMode !== "local" && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs text-zinc-300">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
+                    <p>
+                      Berjalan di <strong>Mode Web</strong>. Ekstraksi resolusi tinggi (1080p) berjalan optimal di <strong>Mode Lokal</strong> (dengan <code className="text-zinc-100">yt-dlp</code>), sedangkan seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
+                    </p>
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-medium text-zinc-300">Mode Ekstraksi</span>
@@ -1754,6 +1969,14 @@ export default function SimpanKlipApp() {
             {/* TAB 3: Transkrip & Subtitle */}
             {activeTab === "transcript" && (
               <div className="space-y-4">
+                {engineMode !== "local" && (
+                  <div className="flex items-start gap-2.5 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs text-zinc-300">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
+                    <p>
+                      Ekstraksi transkrip penuh memerlukan <strong>Mode Lokal</strong> (<code className="text-zinc-100">yt-dlp</code>). Seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
+                    </p>
+                  </div>
+                )}
                 <form onSubmit={handleFetchTranscript} className="flex flex-col gap-2 sm:flex-row">
                   <div className="relative flex-1">
                     <input
@@ -2823,6 +3046,447 @@ export default function SimpanKlipApp() {
                       title={splitOutput.name}
                       subtitle={`Ukuran: ${formatFileSize(splitOutput.blob.size)}`}
                       onDownload={() => triggerBlobDownload(splitOutput.blob, splitOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 11: Burn-in Subtitle (Hardsub) */}
+            {activeTab === "burn" && (
+              <div className="space-y-4">
+                <FileDropzone
+                  file={burnVideoFile}
+                  onFileSelect={(f) => {
+                    setBurnVideoFile(f);
+                    setBurnOutput(null);
+                    setBurnError(null);
+                  }}
+                  label="Pilih berkas Video (.mp4, .mov, .webm)"
+                />
+
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-medium text-zinc-300">
+                      Isi Subtitle (.SRT)
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-600">
+                      <Upload className="h-3 w-3 text-[#E11D48]" />
+                      Muat File .SRT
+                      <input
+                        type="file"
+                        accept=".srt,text/plain"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setBurnSrtText(await file.text());
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <textarea
+                    rows={6}
+                    value={burnSrtText}
+                    onChange={(e) => setBurnSrtText(e.target.value)}
+                    placeholder={"1\n00:00:00,500 --> 00:00:03,000\nContoh teks subtitle di sini"}
+                    className="w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 font-mono text-xs tabular-nums text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Posisi Subtitle</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBurnAlignment(2)}
+                        className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+                          burnAlignment === 2
+                            ? "border-[#E11D48] bg-[#111113] text-white"
+                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                        }`}
+                      >
+                        Bawah Standar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBurnAlignment(5)}
+                        className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
+                          burnAlignment === 5
+                            ? "border-[#E11D48] bg-[#111113] text-white"
+                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                        }`}
+                      >
+                        Tengah Aman (Shorts)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Ukuran Teks</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: "small", label: "Kecil" },
+                          { id: "medium", label: "Sedang" },
+                          { id: "large", label: "Besar" },
+                        ] as const
+                      ).map((sz) => (
+                        <button
+                          key={sz.id}
+                          type="button"
+                          onClick={() => setBurnFontSize(sz.id)}
+                          className={`rounded-md border py-1.5 text-xs font-medium transition ${
+                            burnFontSize === sz.id
+                              ? "border-[#E11D48] bg-[#111113] text-white"
+                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                          }`}
+                        >
+                          {sz.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!burnVideoFile || !burnSrtText.trim() || burnProcessing}
+                  onClick={handleBurnSubtitles}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {burnProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Merender Hardsub...
+                    </>
+                  ) : (
+                    <>
+                      <Captions className="h-3.5 w-3.5" />
+                      Tempel Subtitle (.MP4)
+                    </>
+                  )}
+                </button>
+
+                {burnProcessing && (
+                  <ProgressBar progress={burnProgress} label="Merender burn-in subtitle..." />
+                )}
+
+                {burnError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {burnError}
+                  </div>
+                )}
+
+                {burnOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={burnOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={burnOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(burnOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(burnOutput.blob, burnOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 12: Audio ke Video Waveform */}
+            {activeTab === "waveform" && (
+              <div className="space-y-4">
+                <FileDropzone
+                  file={waveAudioFile}
+                  onFileSelect={(f) => {
+                    setWaveAudioFile(f);
+                    setWaveOutput(null);
+                    setWaveError(null);
+                  }}
+                  accept="audio/*,.mp3,.wav,.m4a"
+                  label="Pilih berkas Audio (.mp3, .wav, .m4a)"
+                />
+
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Rasio Aspek</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(
+                        [
+                          { id: "16:9", label: "16:9 HD" },
+                          { id: "9:16", label: "9:16" },
+                        ] as const
+                      ).map((r) => (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => setWaveAspect(r.id)}
+                          className={`rounded border py-1.5 font-mono text-xs font-medium tabular-nums transition ${
+                            waveAspect === r.id
+                              ? "border-[#E11D48] bg-[#111113] text-white"
+                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                          }`}
+                        >
+                          {r.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Gaya Gelombang</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "line", label: "Garis" },
+                          { id: "point", label: "Titik" },
+                          { id: "cline", label: "Penuh" },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setWaveMode(m.id)}
+                          className={`rounded border py-1.5 text-xs font-medium transition ${
+                            waveMode === m.id
+                              ? "border-[#E11D48] bg-[#111113] text-white"
+                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-300">Warna</label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: "#E11D48", label: "Merah" },
+                          { id: "#FFFFFF", label: "Putih" },
+                          { id: "#38BDF8", label: "Cyan" },
+                        ] as const
+                      ).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => setWaveColor(c.id)}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded border py-1.5 text-xs font-medium transition ${
+                            waveColor === c.id
+                              ? "border-[#E11D48] bg-[#111113] text-white"
+                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                          }`}
+                        >
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: c.id }}
+                          />
+                          {c.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!waveAudioFile || waveProcessing}
+                  onClick={handleAudioWaveform}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {waveProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Merender Waveform...
+                    </>
+                  ) : (
+                    <>
+                      <AudioWaveform className="h-3.5 w-3.5" />
+                      Buat Video Waveform (.MP4)
+                    </>
+                  )}
+                </button>
+
+                {waveProcessing && (
+                  <ProgressBar progress={waveProgress} label="Merender visualisasi audio..." />
+                )}
+
+                {waveError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {waveError}
+                  </div>
+                )}
+
+                {waveOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={waveOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={waveOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(waveOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(waveOutput.blob, waveOutput.name)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 13: Gabung Beberapa Klip */}
+            {activeTab === "merge" && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={mergeInputRef}
+                      type="file"
+                      multiple
+                      accept="video/*,.mp4,.mov,.webm"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleAddMergeFiles(e.target.files);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={mergeFiles.length >= 5}
+                      onClick={() => mergeInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-600 disabled:opacity-40"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-[#E11D48]" />
+                      Tambah Klip ({mergeFiles.length}/5)
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs text-zinc-400">Resolusi:</span>
+                    {(
+                      [
+                        { id: "16:9", label: "16:9 (1280×720)" },
+                        { id: "9:16", label: "9:16 (720×1280)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setMergeAspect(opt.id)}
+                        className={`rounded-md border px-2.5 py-1 font-mono text-[11px] tabular-nums transition ${
+                          mergeAspect === opt.id
+                            ? "border-[#E11D48] bg-[#09090B] text-white"
+                            : "border-[#27272A] bg-[#09090B] text-zinc-400"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {mergeFiles.length > 0 ? (
+                  <div className="divide-y divide-[#27272A] rounded-lg border border-[#27272A] bg-[#09090B]">
+                    {mergeFiles.map((file, idx) => (
+                      <div
+                        key={`${file.name}-${idx}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                            {idx + 1}.
+                          </span>
+                          <span className="truncate font-medium text-zinc-100">
+                            {file.name}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                            {formatFileSize(file.size)}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveMergeClip(idx, -1)}
+                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                            aria-label="Naikkan urutan"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === mergeFiles.length - 1}
+                            onClick={() => moveMergeClip(idx, 1)}
+                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                            aria-label="Turunkan urutan"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMergeFiles((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-400 hover:border-rose-500/50 hover:text-rose-300"
+                            aria-label="Hapus klip"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-[#27272A] bg-[#09090B] p-6 text-center text-xs text-zinc-500">
+                    Unggah 2 hingga 5 berkas video (.mp4, .mov, .webm) untuk digabungkan berurutan.
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={mergeFiles.length < 2 || mergeProcessing}
+                  onClick={handleMergeClips}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E11D48] px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                >
+                  {mergeProcessing ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Menggabungkan Klip...
+                    </>
+                  ) : (
+                    <>
+                      <Combine className="h-3.5 w-3.5" />
+                      Gabung Klip (.MP4)
+                    </>
+                  )}
+                </button>
+
+                {mergeProcessing && (
+                  <ProgressBar progress={mergeProgress} label="Menormalkan & menggabungkan klip..." />
+                )}
+
+                {mergeError && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                    {mergeError}
+                  </div>
+                )}
+
+                {mergeOutput && (
+                  <div className="space-y-2.5">
+                    <video
+                      controls
+                      src={mergeOutput.url}
+                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                    />
+                    <OutputDownloadCard
+                      title={mergeOutput.name}
+                      subtitle={`Ukuran: ${formatFileSize(mergeOutput.blob.size)}`}
+                      onDownload={() => triggerBlobDownload(mergeOutput.blob, mergeOutput.name)}
                     />
                   </div>
                 )}

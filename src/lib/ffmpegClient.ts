@@ -655,3 +655,230 @@ export async function createSplitScreenVideo(
     await safeDeleteFile(ffmpeg, outputName);
   }
 }
+
+export async function burnSubtitlesToVideo(
+  videoFile: File,
+  srtContent: string,
+  options: { alignment: 2 | 5; fontSize: "small" | "medium" | "large" },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const videoIn = `sub-v-${uid}.${getFileExtension(videoFile.name)}`;
+  const srtIn = `sub-${uid}.srt`;
+  const outputName = `sub-out-${uid}.mp4`;
+
+  const sizeMap: Record<"small" | "medium" | "large", number> = {
+    small: 18,
+    medium: 24,
+    large: 32,
+  };
+  const fontSizePx = sizeMap[options.fontSize];
+
+  try {
+    onProgress?.(5);
+    try {
+      await ffmpeg.createDir("/fonts");
+    } catch {
+      // Directory already exists
+    }
+
+    await Promise.all([
+      ffmpeg.writeFile("/fonts/default.ttf", await fetchFile("/fonts/NotoSans-Regular.ttf")),
+      ffmpeg.writeFile(videoIn, await fetchFile(videoFile)),
+      ffmpeg.writeFile(srtIn, new TextEncoder().encode(srtContent)),
+    ]);
+
+    const subFilter = `subtitles=${srtIn}:fontsdir=/fonts:force_style='FontName=Noto Sans,FontSize=${fontSizePx},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=2,Alignment=${options.alignment}'`;
+
+    const exitCode = await ffmpeg.exec([
+      "-i",
+      videoIn,
+      "-vf",
+      `${subFilter},scale=trunc(iw/2)*2:trunc(ih/2)*2`,
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-c:a",
+      "copy",
+      "-movflags",
+      "+faststart",
+      outputName,
+    ]);
+
+    if (exitCode !== 0) {
+      throw new Error("Gagal menempelkan subtitle (hardsub) ke video.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await safeDeleteFile(ffmpeg, videoIn);
+    await safeDeleteFile(ffmpeg, srtIn);
+    await safeDeleteFile(ffmpeg, outputName);
+    await safeDeleteFile(ffmpeg, "/fonts/default.ttf");
+  }
+}
+
+export async function audioToWaveformVideo(
+  audioFile: File,
+  options: {
+    aspect: "16:9" | "9:16";
+    mode: "line" | "point" | "cline";
+    color: "#E11D48" | "#FFFFFF" | "#38BDF8";
+  },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const audioIn = `wave-a-${uid}.${getFileExtension(audioFile.name, "mp3")}`;
+  const outputName = `wave-out-${uid}.mp4`;
+
+  const w = options.aspect === "16:9" ? 1280 : 720;
+  const h = options.aspect === "16:9" ? 720 : 1280;
+  const waveH = options.aspect === "16:9" ? 320 : 360;
+  const hexColor = options.color.replace("#", "0x");
+
+  try {
+    onProgress?.(5);
+    await ffmpeg.writeFile(audioIn, await fetchFile(audioFile));
+
+    const filterComplex = `color=c=0x09090B:s=${w}x${h}:r=30[bg];[0:a]showwaves=s=${w}x${waveH}:mode=${options.mode}:colors=${hexColor}:rate=30[sw];[bg][sw]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuv420p[vout]`;
+
+    const exitCode = await ffmpeg.exec([
+      "-i",
+      audioIn,
+      "-filter_complex",
+      filterComplex,
+      "-map",
+      "[vout]",
+      "-map",
+      "0:a",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-shortest",
+      "-movflags",
+      "+faststart",
+      outputName,
+    ]);
+
+    if (exitCode !== 0) {
+      throw new Error("Gagal membuat video waveform dari audio.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await safeDeleteFile(ffmpeg, audioIn);
+    await safeDeleteFile(ffmpeg, outputName);
+  }
+}
+
+export async function mergeVideoClips(
+  files: File[],
+  options: { aspect: "16:9" | "9:16" },
+  onProgress?: (percent: number) => void
+): Promise<Blob> {
+  if (files.length < 2 || files.length > 5) {
+    throw new Error("Pilih 2 hingga 5 berkas video untuk digabungkan.");
+  }
+
+  const ffmpeg = await getFFmpeg(onProgress);
+  const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const inputNames = files.map(
+    (f, idx) => `merge-${idx}-${uid}.${getFileExtension(f.name)}`
+  );
+  const outputName = `merge-out-${uid}.mp4`;
+
+  const w = options.aspect === "16:9" ? 1280 : 720;
+  const h = options.aspect === "16:9" ? 720 : 1280;
+
+  try {
+    onProgress?.(5);
+    await Promise.all(
+      files.map(async (f, idx) => {
+        await ffmpeg.writeFile(inputNames[idx], await fetchFile(f));
+      })
+    );
+
+    const inputArgs = inputNames.flatMap((name) => ["-i", name]);
+
+    // Try normalizing video + audio streams
+    const vNorms = files.map(
+      (_, i) =>
+        `[${i}:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=0x09090B,setsar=1,fps=30,format=yuv420p[v${i}]`
+    );
+    const aNorms = files.map(
+      (_, i) =>
+        `[${i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`
+    );
+    const avPairs = files.map((_, i) => `[v${i}][a${i}]`).join("");
+    const avGraph = `${vNorms.join(";")};${aNorms.join(";")};${avPairs}concat=n=${files.length}:v=1:a=1[vout][aout]`;
+
+    let exitCode = await ffmpeg.exec([
+      ...inputArgs,
+      "-filter_complex",
+      avGraph,
+      "-map",
+      "[vout]",
+      "-map",
+      "[aout]",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "23",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k",
+      "-movflags",
+      "+faststart",
+      outputName,
+    ]);
+
+    // Fallback to video-only concat if any clip has no audio stream
+    if (exitCode !== 0) {
+      const vPairs = files.map((_, i) => `[v${i}]`).join("");
+      const vGraph = `${vNorms.join(";")};${vPairs}concat=n=${files.length}:v=1:a=0[vout]`;
+      exitCode = await ffmpeg.exec([
+        ...inputArgs,
+        "-filter_complex",
+        vGraph,
+        "-map",
+        "[vout]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "23",
+        "-movflags",
+        "+faststart",
+        outputName,
+      ]);
+    }
+
+    if (exitCode !== 0) {
+      throw new Error("Gagal menggabungkan klip video.");
+    }
+
+    onProgress?.(100);
+    return await readOutputBlob(ffmpeg, outputName, "video/mp4");
+  } finally {
+    await Promise.all(inputNames.map((name) => safeDeleteFile(ffmpeg, name)));
+    await safeDeleteFile(ffmpeg, outputName);
+  }
+}

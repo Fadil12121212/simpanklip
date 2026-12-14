@@ -46,6 +46,7 @@ export async function GET() {
   return NextResponse.json({
     ytdlpAvailable: Boolean(ytdlpBin),
     ffmpegAvailable: Boolean(ffmpegBin),
+    isVercel: process.env.VERCEL === "1",
     mode: ytdlpBin ? "local" : "web",
     ytdlpVersion,
   });

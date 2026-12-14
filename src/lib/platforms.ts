@@ -96,6 +96,13 @@ export function validateSafePublicUrl(rawUrl: string): UrlValidationResult {
     return { valid: false, error: "Masukkan tautan URL terlebih dahulu." };
   }
 
+  if (trimmed.length > 2048) {
+    return {
+      valid: false,
+      error: "Tautan URL melebihi batas panjang maksimum (2048 karakter).",
+    };
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(trimmed);

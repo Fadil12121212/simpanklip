@@ -57,10 +57,7 @@ export function FileDropzone({
   const [meta, setMeta] = useState<VideoMeta | null>(null);
 
   useEffect(() => {
-    if (!file) {
-      setMeta(null);
-      return;
-    }
+    if (!file) return;
 
     let cancelled = false;
     const objectUrl = URL.createObjectURL(file);
@@ -85,6 +82,8 @@ export function FileDropzone({
       cancelled = true;
     };
   }, [file]);
+
+  const activeMeta = file ? meta : null;
 
   return (
     <div
@@ -124,12 +123,12 @@ export function FileDropzone({
             <p className="truncate text-xs font-medium text-zinc-100">{file.name}</p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums text-zinc-400">
               <span>{formatFileSize(file.size)}</span>
-              {meta && meta.duration > 0 && (
-                <span>{formatSecondsClock(meta.duration)}</span>
+              {activeMeta && activeMeta.duration > 0 && (
+                <span>{formatSecondsClock(activeMeta.duration)}</span>
               )}
-              {meta && meta.width > 0 && meta.height > 0 && (
+              {activeMeta && activeMeta.width > 0 && activeMeta.height > 0 && (
                 <span>
-                  {meta.width}×{meta.height}
+                  {activeMeta.width}×{activeMeta.height}
                 </span>
               )}
               <span className="font-sans text-zinc-500">Klik untuk ganti</span>
