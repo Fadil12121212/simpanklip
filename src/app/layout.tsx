@@ -12,10 +12,17 @@ export const metadata: Metadata = {
   openGraph: {
     title: "SimpanKlip — Media & Video Studio",
     description:
-      "Unduh media, ambil thumbnail HD, ekstrak subtitle, dan olah video lokal langsung di browser oleh mrfdl.",
+      "Unduh media, ambil thumbnail HD, ekstrak subtitle, dan olah video lokal langsung di browser oleh mrfdl (https://github.com/Fadil12121212).",
     type: "website",
     locale: "id_ID",
     siteName: "SimpanKlip",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "SimpanKlip — Media & Video Studio",
+    description:
+      "Unduh media, ambil thumbnail HD, ekstrak subtitle, dan olah video lokal langsung di browser oleh mrfdl.",
+    creator: "mrfdl",
   },
 };
 
