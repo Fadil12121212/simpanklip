@@ -26,11 +26,13 @@ import {
   Loader2,
   Menu,
   Minimize2,
+  Moon,
   Music,
   RefreshCw,
   Scissors,
   ShieldCheck,
   Sliders,
+  Sun,
   Trash2,
   Upload,
   User,
@@ -230,6 +232,7 @@ const ALL_TOOLS = [...ACQUISITION_TOOLS, ...STUDIO_TOOLS];
 export default function SimpanKlipApp() {
   const [activeTab, setActiveTab] = useState<TabId>("download");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [isDark, setIsDark] = useState(true);
   const [engineMode, setEngineMode] = useState<"local" | "web">("web");
   const [isVercelEnv, setIsVercelEnv] = useState(false);
   const [ytdlpVersion, setYtdlpVersion] = useState<string | null>(null);
@@ -446,6 +449,7 @@ export default function SimpanKlipApp() {
 
     Promise.resolve().then(() => {
       if (!active) return;
+      setIsDark(document.documentElement.classList.contains("dark"));
       try {
         const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
         if (saved) {
@@ -461,6 +465,17 @@ export default function SimpanKlipApp() {
       active = false;
     };
   }, []);
+
+  function toggleTheme() {
+    const nextDark = !isDark;
+    setIsDark(nextDark);
+    document.documentElement.classList.toggle("dark", nextDark);
+    try {
+      localStorage.setItem("simpanklip-theme", nextDark ? "dark" : "light");
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   async function handleUpdateEngine() {
     setUpdatingEngine(true);
@@ -1271,7 +1286,7 @@ export default function SimpanKlipApp() {
   function renderNavGroup(title: string, items: ToolNavItem[]) {
     return (
       <div className="space-y-1">
-        <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+        <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
           {title}
         </p>
         <div className="space-y-0.5">
@@ -1288,8 +1303,8 @@ export default function SimpanKlipApp() {
                 }}
                 className={`relative flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-xs font-medium transition ${
                   active
-                    ? "bg-[#111113] text-white"
-                    : "text-zinc-400 hover:bg-[#111113]/60 hover:text-zinc-200"
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    : "text-[var(--text-secondary)] hover:bg-[var(--bg-surface)]/60 hover:text-[var(--text-primary)]"
                 }`}
               >
                 {active && (
@@ -1297,7 +1312,7 @@ export default function SimpanKlipApp() {
                 )}
                 <Icon
                   className={`h-3.5 w-3.5 shrink-0 ${
-                    active ? "text-[#E11D48]" : "text-zinc-500"
+                    active ? "text-[#E11D48]" : "text-[var(--text-secondary)]"
                   }`}
                 />
                 <span className="truncate">{item.label}</span>
@@ -1320,20 +1335,20 @@ export default function SimpanKlipApp() {
             </div>
             <div>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-semibold tracking-tight text-zinc-50">
+                <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
                   SimpanKlip
                 </span>
-                <span className="rounded border border-[#27272A] bg-[#111113] px-1 py-0.5 font-mono text-[9px] tabular-nums text-zinc-400">
+                <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1 py-0.5 font-mono text-[9px] tabular-nums text-[var(--text-secondary)]">
                   v2.5
                 </span>
               </div>
-              <p className="text-[10px] text-zinc-500">Media & Video Studio</p>
+              <p className="text-[10px] text-[var(--text-secondary)]">Media & Video Studio</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}
-            className="rounded p-1 text-zinc-400 hover:text-white lg:hidden"
+            className="rounded p-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
             aria-label="Tutup menu"
           >
             <X className="h-4 w-4" />
@@ -1348,12 +1363,12 @@ export default function SimpanKlipApp() {
       </div>
 
       {/* Bottom Engine Status Card */}
-      <div className="border-t border-[#27272A] p-3.5">
-        <div className="rounded-lg border border-[#27272A] bg-[#111113] p-2.5">
+      <div className="border-t border-[var(--border-subtle)] p-3.5">
+        <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               <Cpu className="h-3.5 w-3.5 text-[#E11D48]" />
-              <span className="text-xs font-medium text-zinc-200">
+              <span className="text-xs font-medium text-[var(--text-primary)]">
                 {engineMode === "local"
                   ? "Mode Lokal"
                   : isVercelEnv
@@ -1367,7 +1382,7 @@ export default function SimpanKlipApp() {
                 disabled={updatingEngine}
                 onClick={handleUpdateEngine}
                 title="Perbarui Mesin (yt-dlp -U)"
-                className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-1.5 py-0.5 text-[10px] text-zinc-300 transition hover:border-zinc-600 disabled:opacity-40"
+                className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] text-[var(--text-primary)] transition hover:border-zinc-600 disabled:opacity-40"
               >
                 <RefreshCw
                   className={`h-2.5 w-2.5 ${updatingEngine ? "animate-spin text-[#E11D48]" : ""}`}
@@ -1376,7 +1391,7 @@ export default function SimpanKlipApp() {
               </button>
             )}
           </div>
-          <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-zinc-500">
+          <p className="mt-1 truncate font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
             {ytdlpVersion ? `yt-dlp ${ytdlpVersion}` : "Fallback OpenGraph/Web"}
           </p>
         </div>
@@ -1385,9 +1400,9 @@ export default function SimpanKlipApp() {
   );
 
   return (
-    <div className="flex min-h-screen bg-[#09090B] text-zinc-100">
+    <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-[#27272A] bg-[#0B0B0D] lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
+      <aside className="hidden w-64 shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] lg:sticky lg:top-0 lg:block lg:h-screen lg:overflow-y-auto">
         {sidebarContent}
       </aside>
 
@@ -1398,7 +1413,7 @@ export default function SimpanKlipApp() {
             className="fixed inset-0 bg-black/75"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="relative z-10 h-full w-64 border-r border-[#27272A] bg-[#0B0B0D] overflow-y-auto">
+          <aside className="relative z-10 h-full w-64 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-y-auto">
             {sidebarContent}
           </aside>
         </div>
@@ -1407,22 +1422,22 @@ export default function SimpanKlipApp() {
       {/* Main Workspace Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top Workspace Header */}
-        <header className="sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B]/95 backdrop-blur-sm">
+        <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
           <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(true)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#27272A] bg-[#111113] text-zinc-300 lg:hidden"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] lg:hidden"
                 aria-label="Buka menu alat"
               >
                 <Menu className="h-4 w-4" />
               </button>
               <div className="min-w-0">
-                <h1 className="truncate text-sm font-semibold text-zinc-100">
+                <h1 className="truncate text-sm font-semibold text-[var(--text-primary)]">
                   {activeTool.label}
                 </h1>
-                <p className="hidden truncate text-[11px] text-zinc-400 sm:block">
+                <p className="hidden truncate text-[11px] text-[var(--text-secondary)] sm:block">
                   {activeTool.desc}
                 </p>
               </div>
@@ -1431,13 +1446,23 @@ export default function SimpanKlipApp() {
             <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
+                onClick={toggleTheme}
+                aria-label={isDark ? "Aktifkan Mode Terang" : "Aktifkan Mode Gelap"}
+                title={isDark ? "Mode Terang" : "Mode Gelap"}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
+              >
+                {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setHistoryOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-zinc-700"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:bg-[var(--bg-subtle)]"
               >
                 <History className="h-3.5 w-3.5" />
                 <span>Riwayat</span>
                 {history.length > 0 && (
-                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-300">
+                  <span className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
                     {history.length}
                   </span>
                 )}
@@ -1447,16 +1472,16 @@ export default function SimpanKlipApp() {
                 href="https://github.com/Fadil12121212"
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-700 hover:text-white"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:text-[var(--text-primary)]"
               >
-                <User className="h-3.5 w-3.5 text-zinc-500" />
+                <User className="h-3.5 w-3.5" />
                 <span>mrfdl</span>
               </a>
             </div>
           </div>
 
           {/* Mobile Quick Scrollable Bar */}
-          <div className="flex gap-1.5 overflow-x-auto border-t border-[#27272A] px-4 py-2 lg:hidden">
+          <div className="flex gap-1.5 overflow-x-auto border-t border-[var(--border-subtle)] px-4 py-2 lg:hidden">
             {ALL_TOOLS.map((tool) => {
               const Icon = tool.icon;
               const active = activeTab === tool.id;
@@ -1467,12 +1492,12 @@ export default function SimpanKlipApp() {
                   onClick={() => setActiveTab(tool.id)}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
                     active
-                      ? "border-[#E11D48] bg-[#111113] text-white"
-                      : "border-[#27272A] text-zinc-400"
+                      ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      : "border-[var(--border-subtle)] text-[var(--text-secondary)]"
                   }`}
                 >
                   <Icon
-                    className={`h-3 w-3 ${active ? "text-[#E11D48]" : "text-zinc-500"}`}
+                    className={`h-3 w-3 ${active ? "text-[#E11D48]" : "text-[var(--text-secondary)]"}`}
                   />
                   {tool.label}
                 </button>
@@ -1483,36 +1508,36 @@ export default function SimpanKlipApp() {
 
         {/* Active Panel Body */}
         <main className="mx-auto w-full max-w-5xl flex-1 p-4 sm:p-6">
-          <section className="rounded-xl border border-[#27272A] bg-[#111113] p-4 sm:p-6">
+          <section className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 sm:p-6">
             {/* TAB 1: Unduh Media */}
             {activeTab === "download" && (
               <div className="space-y-4">
                 {engineMode !== "local" && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs text-zinc-300">
+                  <div className="flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)]">
                     <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
                     <p>
-                      Berjalan di <strong>Mode Web</strong>. Ekstraksi resolusi tinggi (1080p) berjalan optimal di <strong>Mode Lokal</strong> (dengan <code className="text-zinc-100">yt-dlp</code>), sedangkan seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
+                      Berjalan di <strong>Mode Web</strong>. Ekstraksi resolusi tinggi (1080p) berjalan optimal di <strong>Mode Lokal</strong> (dengan <code className="text-[var(--text-primary)]">yt-dlp</code>), sedangkan seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
                     </p>
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-zinc-300">Mode Ekstraksi</span>
+                    <span className="text-xs font-medium text-[var(--text-primary)]">Mode Ekstraksi</span>
                     {dlMode === "single" && dlUrl.trim() && (
-                      <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[11px] text-zinc-300">
+                      <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[11px] text-[var(--text-primary)]">
                         {dlPlatform.name}
                       </span>
                     )}
                   </div>
 
-                  <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
+                  <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
                     <button
                       type="button"
                       onClick={() => setDlMode("single")}
                       className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                         dlMode === "single"
-                          ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                          : "text-zinc-400 hover:text-zinc-200"
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[#27272A]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       Satu Tautan
@@ -1522,8 +1547,8 @@ export default function SimpanKlipApp() {
                       onClick={() => setDlMode("batch")}
                       className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition ${
                         dlMode === "batch"
-                          ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                          : "text-zinc-400 hover:text-zinc-200"
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[#27272A]"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
                       <Layers className="h-3 w-3 text-[#E11D48]" />
@@ -1541,12 +1566,12 @@ export default function SimpanKlipApp() {
                           value={dlUrl}
                           onChange={(e) => setDlUrl(e.target.value)}
                           placeholder="https://... (tekan Enter untuk periksa)"
-                          className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                          className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-20 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[#E11D48] focus:outline-none"
                         />
                         <button
                           type="button"
                           onClick={() => pasteFromClipboard(setDlUrl)}
-                          className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                          className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-zinc-800"
                         >
                           <ClipboardPaste className="h-3 w-3" />
                           Tempel
@@ -1572,23 +1597,23 @@ export default function SimpanKlipApp() {
                     </form>
 
                     {dlError && (
-                      <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                         {dlError}
                       </div>
                     )}
 
                     {dlResult && (
-                      <div className="space-y-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                      <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
                         <div className="flex flex-col gap-3.5 sm:flex-row">
                           {dlResult.thumbnail && (
-                            <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded border border-[#27272A] bg-zinc-900 sm:w-48">
+                            <div className="relative aspect-video w-full shrink-0 overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-subtle)] sm:w-48">
                               <img
                                 src={dlResult.thumbnail}
                                 alt={dlResult.title}
                                 className="h-full w-full object-cover"
                               />
                               {dlResult.duration && (
-                                <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-zinc-100">
+                                <span className="absolute bottom-1 right-1 rounded bg-black/85 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--text-primary)]">
                                   {dlResult.duration}
                                 </span>
                               )}
@@ -1596,19 +1621,19 @@ export default function SimpanKlipApp() {
                           )}
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]">
                                 {dlResult.platform.name}
                               </span>
-                              <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
                                 {dlResult.engineMode === "local-ytdlp"
                                   ? "yt-dlp Lokal"
                                   : "Resolver Web"}
                               </span>
                             </div>
-                            <h2 className="line-clamp-2 text-xs font-semibold text-zinc-100">
+                            <h2 className="line-clamp-2 text-xs font-semibold text-[var(--text-primary)]">
                               {dlResult.title}
                             </h2>
-                            <p className="text-[11px] text-zinc-400">{dlResult.author}</p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">{dlResult.author}</p>
                           </div>
                         </div>
 
@@ -1624,7 +1649,7 @@ export default function SimpanKlipApp() {
                                   opt.source,
                                   opt.quality
                                 )}
-                                className="flex items-center justify-between rounded-md border border-[#27272A] bg-[#111113] px-3 py-2 text-xs font-medium text-zinc-100 transition hover:border-[#E11D48]"
+                                className="flex items-center justify-between rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[#E11D48]"
                               >
                                 <span className="flex items-center gap-1.5">
                                   {opt.type === "audio" ? (
@@ -1634,14 +1659,14 @@ export default function SimpanKlipApp() {
                                   )}
                                   {opt.label}
                                 </span>
-                                <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                                <span className="font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
                                   {opt.sizeText ?? opt.ext.toUpperCase()}
                                 </span>
                               </a>
                             ))}
                           </div>
                         ) : (
-                          <p className="rounded border border-[#27272A] bg-[#111113] p-2.5 text-xs text-zinc-400">
+                          <p className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 text-xs text-[var(--text-secondary)]">
                             Tautan unduhan langsung tidak tersedia dari resolver web.
                           </p>
                         )}
@@ -1656,12 +1681,12 @@ export default function SimpanKlipApp() {
                       value={batchInput}
                       onChange={(e) => setBatchInput(e.target.value)}
                       placeholder="Tempel hingga 10 tautan URL (satu tautan per baris)..."
-                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 font-mono text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[#E11D48] focus:outline-none"
                     />
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-xs text-zinc-400">Format:</span>
+                        <span className="text-xs text-[var(--text-secondary)]">Format:</span>
                         {(
                           [
                             { id: "1080p", label: "MP4 1080p" },
@@ -1675,8 +1700,8 @@ export default function SimpanKlipApp() {
                             onClick={() => setBatchFormat(fmt.id)}
                             className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
                               batchFormat === fmt.id
-                                ? "border-[#E11D48] bg-[#09090B] text-white"
-                                : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                                ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             }`}
                           >
                             {fmt.label}
@@ -1690,7 +1715,7 @@ export default function SimpanKlipApp() {
                             type="button"
                             disabled={batchZipping || batchRunning}
                             onClick={handleDownloadBatchZip}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#09090B] px-3 py-1.5 text-xs font-medium text-zinc-100 transition hover:border-zinc-600 disabled:opacity-50"
+                            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-zinc-600 disabled:opacity-50"
                           >
                             {batchZipping ? (
                               <>
@@ -1731,10 +1756,10 @@ export default function SimpanKlipApp() {
                         {batchItems.map((item) => (
                           <div
                             key={item.id}
-                            className="flex items-start gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3"
+                            className="flex items-start gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3"
                           >
                             {/* Mini Thumbnail 64x40 */}
-                            <div className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-[#27272A] bg-[#111113]">
+                            <div className="flex h-10 w-16 shrink-0 items-center justify-center overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
                               {item.thumbnail && !brokenThumbs[item.id] ? (
                                 <img
                                   src={item.thumbnail}
@@ -1754,19 +1779,19 @@ export default function SimpanKlipApp() {
 
                             <div className="min-w-0 flex-1 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                                <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-primary)]">
                                   {item.platformName || "Web"}
                                 </span>
                                 {item.duration && (
-                                  <span className="font-mono text-[10px] tabular-nums text-zinc-400">
+                                  <span className="font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
                                     {item.duration}
                                   </span>
                                 )}
                                 {item.status === "waiting" && (
-                                  <span className="text-[10px] text-zinc-500">Menunggu</span>
+                                  <span className="text-[10px] text-[var(--text-secondary)]">Menunggu</span>
                                 )}
                                 {item.status === "inspecting" && (
-                                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-300">
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-[var(--text-primary)]">
                                     <Loader2 className="h-2.5 w-2.5 animate-spin text-[#E11D48]" />
                                     Memeriksa...
                                   </span>
@@ -1779,7 +1804,7 @@ export default function SimpanKlipApp() {
                                 )}
                               </div>
 
-                              <p className="line-clamp-2 text-xs font-medium text-zinc-100">
+                              <p className="line-clamp-2 text-xs font-medium text-[var(--text-primary)]">
                                 {item.title ?? item.url}
                               </p>
 
@@ -1802,7 +1827,7 @@ export default function SimpanKlipApp() {
                                   onClick={() =>
                                     copyText(item.url, item.id, "Tautan disalin.")
                                   }
-                                  className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] text-zinc-300 hover:border-zinc-600"
+                                  className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-primary)] hover:border-zinc-600"
                                 >
                                   {copiedId === item.id ? (
                                     <Check className="h-3 w-3 text-emerald-400" />
@@ -1832,12 +1857,12 @@ export default function SimpanKlipApp() {
                       value={thumbUrl}
                       onChange={(e) => setThumbUrl(e.target.value)}
                       placeholder="https://... (YouTube, TikTok, Instagram, dll)"
-                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-20 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[#E11D48] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => pasteFromClipboard(setThumbUrl)}
-                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-zinc-800"
                     >
                       <ClipboardPaste className="h-3 w-3" />
                       Tempel
@@ -1863,20 +1888,20 @@ export default function SimpanKlipApp() {
                 </form>
 
                 {thumbError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {thumbError}
                   </div>
                 )}
 
                 {thumbResult && (
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
                       <div className="min-w-0 flex-1 space-y-1">
-                        <h2 className="text-xs font-semibold text-zinc-100">
+                        <h2 className="text-xs font-semibold text-[var(--text-primary)]">
                           {thumbResult.title}
                         </h2>
                         {thumbResult.description && (
-                          <p className="line-clamp-2 text-[11px] text-zinc-400">
+                          <p className="line-clamp-2 text-[11px] text-[var(--text-secondary)]">
                             {thumbResult.description}
                           </p>
                         )}
@@ -1885,7 +1910,7 @@ export default function SimpanKlipApp() {
                             {thumbResult.hashtags.map((tag) => (
                               <span
                                 key={tag}
-                                className="rounded border border-[#27272A] bg-[#111113] px-1.5 py-0.5 text-[10px] text-zinc-300"
+                                className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-primary)]"
                               >
                                 {tag}
                               </span>
@@ -1905,7 +1930,7 @@ export default function SimpanKlipApp() {
                             .join("\n\n");
                           copyText(text, "thumb-meta", "Judul & deskripsi disalin.");
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:border-zinc-700"
                       >
                         {copiedId === "thumb-meta" ? (
                           <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -1920,9 +1945,9 @@ export default function SimpanKlipApp() {
                       {thumbResult.thumbnails.map((item) => (
                         <div
                           key={item.id}
-                          className="flex flex-col overflow-hidden rounded-lg border border-[#27272A] bg-[#09090B]"
+                          className="flex flex-col overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]"
                         >
-                          <div className="relative aspect-video bg-zinc-900">
+                          <div className="relative aspect-video bg-[var(--bg-subtle)]">
                             {item.available ? (
                               <img
                                 src={item.url}
@@ -1930,15 +1955,15 @@ export default function SimpanKlipApp() {
                                 className="h-full w-full object-cover"
                               />
                             ) : (
-                              <div className="flex h-full items-center justify-center font-mono text-[11px] tabular-nums text-zinc-500">
+                              <div className="flex h-full items-center justify-center font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
                                 Tidak tersedia (HTTP {item.status || "Err"})
                               </div>
                             )}
                           </div>
                           <div className="flex items-center justify-between gap-2 p-2.5">
                             <div>
-                              <p className="text-xs font-medium text-zinc-100">{item.label}</p>
-                              <p className="font-mono text-[10px] tabular-nums text-zinc-400">
+                              <p className="text-xs font-medium text-[var(--text-primary)]">{item.label}</p>
+                              <p className="font-mono text-[10px] tabular-nums text-[var(--text-secondary)]">
                                 {item.resolution} · {item.ext.toUpperCase()}
                               </p>
                             </div>
@@ -1970,10 +1995,10 @@ export default function SimpanKlipApp() {
             {activeTab === "transcript" && (
               <div className="space-y-4">
                 {engineMode !== "local" && (
-                  <div className="flex items-start gap-2.5 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs text-zinc-300">
+                  <div className="flex items-start gap-2.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs text-[var(--text-primary)]">
                     <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#E11D48]" />
                     <p>
-                      Ekstraksi transkrip penuh memerlukan <strong>Mode Lokal</strong> (<code className="text-zinc-100">yt-dlp</code>). Seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
+                      Ekstraksi transkrip penuh memerlukan <strong>Mode Lokal</strong> (<code className="text-[var(--text-primary)]">yt-dlp</code>). Seluruh 10 alat <strong>Studio Olah Lokal (FFmpeg)</strong> tetap berjalan penuh di browser.
                     </p>
                   </div>
                 )}
@@ -1984,12 +2009,12 @@ export default function SimpanKlipApp() {
                       value={subUrl}
                       onChange={(e) => setSubUrl(e.target.value)}
                       placeholder="https://... (prioritas subtitle id, lalu en)"
-                      className="w-full rounded-lg border border-[#27272A] bg-[#09090B] py-2 pl-3 pr-20 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] py-2 pl-3 pr-20 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[#E11D48] focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => pasteFromClipboard(setSubUrl)}
-                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                      className="absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:bg-zinc-800"
                     >
                       <ClipboardPaste className="h-3 w-3" />
                       Tempel
@@ -2015,7 +2040,7 @@ export default function SimpanKlipApp() {
                 </form>
 
                 {subError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {subError}
                   </div>
                 )}
@@ -2023,14 +2048,14 @@ export default function SimpanKlipApp() {
                 {subResult && (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex rounded-md border border-[#27272A] bg-[#09090B] p-0.5">
+                      <div className="inline-flex rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5">
                         <button
                           type="button"
                           onClick={() => setSubView("clean")}
                           className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                             subView === "clean"
-                              ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                              : "text-zinc-400 hover:text-zinc-200"
+                              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[#27272A]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           Teks Bersih (Paragraf)
@@ -2040,8 +2065,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setSubView("srt")}
                           className={`rounded px-2.5 py-1 text-xs font-medium transition ${
                             subView === "srt"
-                              ? "bg-[#111113] text-white ring-1 ring-[#27272A]"
-                              : "text-zinc-400 hover:text-zinc-200"
+                              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] ring-1 ring-[#27272A]"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           Dengan Timestamp (SRT)
@@ -2049,7 +2074,7 @@ export default function SimpanKlipApp() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded border border-[#27272A] bg-[#09090B] px-2 py-1 font-mono text-[11px] uppercase text-zinc-400">
+                        <span className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-1 font-mono text-[11px] uppercase text-[var(--text-secondary)]">
                           Lang: {subResult.language}
                         </span>
                         <button
@@ -2061,7 +2086,7 @@ export default function SimpanKlipApp() {
                               "Teks transkrip disalin."
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-zinc-700"
                         >
                           {copiedId === "sub-copy" ? (
                             <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -2080,7 +2105,7 @@ export default function SimpanKlipApp() {
                               `${sanitizeFilename(subResult.title, "transkrip")}.txt`
                             )
                           }
-                          className="inline-flex items-center gap-1 rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-700"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-zinc-700"
                         >
                           <Download className="h-3.5 w-3.5 text-[#E11D48]" />
                           .TXT
@@ -2107,7 +2132,7 @@ export default function SimpanKlipApp() {
                       readOnly
                       rows={12}
                       value={subView === "clean" ? subResult.cleanText : subResult.srtText}
-                      className={`w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-xs leading-relaxed text-zinc-200 focus:outline-none ${
+                      className={`w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-primary)] focus:outline-none ${
                         subView === "srt" ? "font-mono tabular-nums" : ""
                       }`}
                     />
@@ -2130,7 +2155,7 @@ export default function SimpanKlipApp() {
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Format</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Format</label>
                     <div className="grid grid-cols-2 gap-2">
                       {(["mp3", "wav"] as const).map((fmt) => (
                         <button
@@ -2139,8 +2164,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setAudioFormat(fmt)}
                           className={`rounded-md border py-1.5 text-xs font-semibold uppercase transition ${
                             audioFormat === fmt
-                              ? "border-[#E11D48] bg-[#09090B] text-white"
-                              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                              ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           .{fmt}
@@ -2150,7 +2175,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">
+                    <label className="text-xs font-medium text-[var(--text-primary)]">
                       Bitrate {audioFormat === "wav" ? "(PCM)" : "MP3"}
                     </label>
                     <div className="grid grid-cols-3 gap-2">
@@ -2162,8 +2187,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setAudioBitrate(br)}
                           className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition disabled:opacity-40 ${
                             audioBitrate === br
-                              ? "border-[#E11D48] bg-[#09090B] text-white"
-                              : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                              ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           {br}
@@ -2197,7 +2222,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {audioError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {audioError}
                   </div>
                 )}
@@ -2222,7 +2247,7 @@ export default function SimpanKlipApp() {
 
                 {trimPreviewUrl && (
                   <div className="space-y-4">
-                    <div className="relative flex justify-center overflow-hidden rounded-lg border border-[#27272A] bg-black">
+                    <div className="relative flex justify-center overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black">
                       <div className="relative inline-flex max-h-80 justify-center">
                         <video
                           ref={trimVideoRef}
@@ -2257,7 +2282,7 @@ export default function SimpanKlipApp() {
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
-                          <label className="font-medium text-zinc-300">Mulai (dtk)</label>
+                          <label className="font-medium text-[var(--text-primary)]">Mulai (dtk)</label>
                           <button
                             type="button"
                             onClick={() => {
@@ -2277,13 +2302,13 @@ export default function SimpanKlipApp() {
                           step={0.5}
                           value={trimStart}
                           onChange={(e) => setTrimStart(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[#E11D48] focus:outline-none"
                         />
                       </div>
 
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
-                          <label className="font-medium text-zinc-300">Selesai (dtk)</label>
+                          <label className="font-medium text-[var(--text-primary)]">Selesai (dtk)</label>
                           <button
                             type="button"
                             onClick={() => {
@@ -2303,12 +2328,12 @@ export default function SimpanKlipApp() {
                           step={0.5}
                           value={trimEnd}
                           onChange={(e) => setTrimEnd(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[#E11D48] focus:outline-none"
                         />
                       </div>
 
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-zinc-300">Rasio Aspek</label>
+                        <label className="text-xs font-medium text-[var(--text-primary)]">Rasio Aspek</label>
                         <div className="grid grid-cols-3 gap-1.5">
                           {(
                             [
@@ -2323,8 +2348,8 @@ export default function SimpanKlipApp() {
                               onClick={() => setTrimAspect(opt.id)}
                               className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
                                 trimAspect === opt.id
-                                  ? "border-[#E11D48] bg-[#09090B] text-white"
-                                  : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                                  ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                               }`}
                             >
                               {opt.label}
@@ -2334,9 +2359,9 @@ export default function SimpanKlipApp() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="mr-1 text-xs font-medium text-zinc-400">
+                        <span className="mr-1 text-xs font-medium text-[var(--text-secondary)]">
                           Kecepatan:
                         </span>
                         {([0.5, 1, 1.25, 1.5, 2] as const).map((spd) => (
@@ -2346,8 +2371,8 @@ export default function SimpanKlipApp() {
                             onClick={() => setTrimSpeed(spd)}
                             className={`rounded border px-2 py-1 font-mono text-[11px] tabular-nums transition ${
                               trimSpeed === spd
-                                ? "border-[#E11D48] bg-[#111113] text-white"
-                                : "border-[#27272A] bg-[#111113] text-zinc-400 hover:text-zinc-200"
+                                ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                             }`}
                           >
                             {spd === 1 ? "1x Normal" : `${spd}x`}
@@ -2357,7 +2382,7 @@ export default function SimpanKlipApp() {
 
                       <div className="flex flex-wrap items-center gap-3">
                         {trimAspect === "9:16" && (
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-primary)]">
                             <input
                               type="checkbox"
                               checked={showSafeZone}
@@ -2368,14 +2393,14 @@ export default function SimpanKlipApp() {
                           </label>
                         )}
 
-                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-300">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--text-primary)]">
                           <input
                             type="checkbox"
                             checked={trimMute}
                             onChange={(e) => setTrimMute(e.target.checked)}
                             className="accent-[#E11D48]"
                           />
-                          <VolumeX className="h-3.5 w-3.5 text-zinc-400" />
+                          <VolumeX className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
                           Bisukan Audio (Mute)
                         </label>
                       </div>
@@ -2407,7 +2432,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {trimError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {trimError}
                   </div>
                 )}
@@ -2417,7 +2442,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={trimOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={trimOutput.name}
@@ -2455,12 +2480,12 @@ export default function SimpanKlipApp() {
                       onClick={() => setCompPreset(preset.id)}
                       className={`rounded-lg border p-3 text-left transition ${
                         compPreset === preset.id
-                          ? "border-[#E11D48] bg-[#09090B] text-white"
-                          : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:border-zinc-700"
+                          ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                          : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-zinc-700"
                       }`}
                     >
                       <p className="text-xs font-semibold">{preset.title}</p>
-                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-zinc-500">
+                      <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
                         {preset.desc}
                       </p>
                     </button>
@@ -2491,28 +2516,28 @@ export default function SimpanKlipApp() {
                 )}
 
                 {compError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {compError}
                   </div>
                 )}
 
                 {compFile && compOutput && (
                   <div className="space-y-2.5">
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-[#27272A] bg-[#09090B] p-3 text-center">
+                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-center">
                       <div>
-                        <p className="text-[11px] text-zinc-500">Sebelum</p>
-                        <p className="font-mono text-xs font-semibold tabular-nums text-zinc-200">
+                        <p className="text-[11px] text-[var(--text-secondary)]">Sebelum</p>
+                        <p className="font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                           {formatFileSize(compFile.size)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-zinc-500">Sesudah</p>
-                        <p className="font-mono text-xs font-semibold tabular-nums text-zinc-100">
+                        <p className="text-[11px] text-[var(--text-secondary)]">Sesudah</p>
+                        <p className="font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                           {formatFileSize(compOutput.blob.size)}
                         </p>
                       </div>
                       <div>
-                        <p className="text-[11px] text-zinc-500">Hemat</p>
+                        <p className="text-[11px] text-[var(--text-secondary)]">Hemat</p>
                         <p className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
                           {savedPercent}%
                         </p>
@@ -2544,12 +2569,12 @@ export default function SimpanKlipApp() {
                         setGifDuration(dur);
                         if (dur > 0) setGifEnd(Math.min(dur, 4));
                       }}
-                      className="max-h-80 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-80 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-zinc-300">Mulai (dtk)</label>
+                        <label className="text-xs font-medium text-[var(--text-primary)]">Mulai (dtk)</label>
                         <input
                           type="number"
                           min={0}
@@ -2557,11 +2582,11 @@ export default function SimpanKlipApp() {
                           step={0.5}
                           value={gifStart}
                           onChange={(e) => setGifStart(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[#E11D48] focus:outline-none"
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-zinc-300">Selesai (dtk)</label>
+                        <label className="text-xs font-medium text-[var(--text-primary)]">Selesai (dtk)</label>
                         <input
                           type="number"
                           min={0.5}
@@ -2569,11 +2594,11 @@ export default function SimpanKlipApp() {
                           step={0.5}
                           value={gifEnd}
                           onChange={(e) => setGifEnd(Number(e.target.value))}
-                          className="w-full rounded-md border border-[#27272A] bg-[#09090B] px-2.5 py-1.5 font-mono text-xs tabular-nums text-zinc-100 focus:border-[#E11D48] focus:outline-none"
+                          className="w-full rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1.5 font-mono text-xs tabular-nums text-[var(--text-primary)] focus:border-[#E11D48] focus:outline-none"
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-zinc-300">FPS</label>
+                        <label className="text-xs font-medium text-[var(--text-primary)]">FPS</label>
                         <div className="grid grid-cols-2 gap-1.5">
                           {([10, 15] as const).map((fps) => (
                             <button
@@ -2582,8 +2607,8 @@ export default function SimpanKlipApp() {
                               onClick={() => setGifFps(fps)}
                               className={`rounded-md border py-1.5 font-mono text-xs font-semibold tabular-nums transition ${
                                 gifFps === fps
-                                  ? "border-[#E11D48] bg-[#09090B] text-white"
-                                  : "border-[#27272A] bg-[#09090B] text-zinc-400 hover:text-zinc-200"
+                                  ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                                  : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                               }`}
                             >
                               {fps} FPS
@@ -2616,7 +2641,7 @@ export default function SimpanKlipApp() {
                       <button
                         type="button"
                         onClick={handleCaptureFrame}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#09090B] px-4 py-2 text-xs font-semibold text-zinc-100 transition hover:border-zinc-600"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] transition hover:border-zinc-600"
                       >
                         <Camera className="h-3.5 w-3.5 text-[#E11D48]" />
                         Tangkap Frame HD (.PNG)
@@ -2630,7 +2655,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {gifError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {gifError}
                   </div>
                 )}
@@ -2640,7 +2665,7 @@ export default function SimpanKlipApp() {
                     <img
                       src={gifOutput.url}
                       alt={gifOutput.name}
-                      className="max-h-72 rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={gifOutput.name}
@@ -2655,7 +2680,7 @@ export default function SimpanKlipApp() {
                     <img
                       src={frameOutput.url}
                       alt={frameOutput.name}
-                      className="max-h-72 rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={frameOutput.name}
@@ -2693,11 +2718,11 @@ export default function SimpanKlipApp() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-4 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-zinc-300">Suara Video Asli</span>
-                      <span className="font-mono tabular-nums text-zinc-200">{muxVideoVol}%</span>
+                      <span className="text-[var(--text-primary)]">Suara Video Asli</span>
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">{muxVideoVol}%</span>
                     </div>
                     <input
                       type="range"
@@ -2711,8 +2736,8 @@ export default function SimpanKlipApp() {
 
                   <div className="space-y-1.5">
                     <div className="flex justify-between text-xs">
-                      <span className="text-zinc-300">Suara Audio Baru</span>
-                      <span className="font-mono tabular-nums text-zinc-200">{muxAudioVol}%</span>
+                      <span className="text-[var(--text-primary)]">Suara Audio Baru</span>
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">{muxAudioVol}%</span>
                     </div>
                     <input
                       type="range"
@@ -2724,7 +2749,7 @@ export default function SimpanKlipApp() {
                     />
                   </div>
 
-                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300 sm:col-span-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text-primary)] sm:col-span-2">
                     <input
                       type="checkbox"
                       checked={muxShortest}
@@ -2759,7 +2784,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {muxError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {muxError}
                   </div>
                 )}
@@ -2769,7 +2794,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={muxOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={muxOutput.name}
@@ -2806,10 +2831,10 @@ export default function SimpanKlipApp() {
                   />
                 </div>
 
-                <div className="space-y-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5">
+                <div className="space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-zinc-300">Posisi Logo</label>
+                      <label className="text-xs font-medium text-[var(--text-primary)]">Posisi Logo</label>
                       <div className="grid grid-cols-2 gap-1.5">
                         {(
                           [
@@ -2826,8 +2851,8 @@ export default function SimpanKlipApp() {
                             onClick={() => setWmPosition(pos.id)}
                             className={`rounded border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
                               wmPosition === pos.id
-                                ? "border-[#E11D48] bg-[#111113] text-white"
-                                : "border-[#27272A] bg-[#111113] text-zinc-400"
+                                ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                                : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                             }`}
                           >
                             {pos.label}
@@ -2838,8 +2863,8 @@ export default function SimpanKlipApp() {
 
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-zinc-300">Skala Lebar</span>
-                        <span className="font-mono tabular-nums text-zinc-200">{wmScale}%</span>
+                        <span className="text-[var(--text-primary)]">Skala Lebar</span>
+                        <span className="font-mono tabular-nums text-[var(--text-primary)]">{wmScale}%</span>
                       </div>
                       <input
                         type="range"
@@ -2854,8 +2879,8 @@ export default function SimpanKlipApp() {
 
                     <div className="space-y-1.5">
                       <div className="flex justify-between text-xs">
-                        <span className="text-zinc-300">Opasitas</span>
-                        <span className="font-mono tabular-nums text-zinc-200">{wmOpacity}%</span>
+                        <span className="text-[var(--text-primary)]">Opasitas</span>
+                        <span className="font-mono tabular-nums text-[var(--text-primary)]">{wmOpacity}%</span>
                       </div>
                       <input
                         type="range"
@@ -2869,7 +2894,7 @@ export default function SimpanKlipApp() {
                     </div>
                   </div>
 
-                  <label className="inline-flex cursor-pointer items-center gap-2 border-t border-[#27272A] pt-3 text-xs text-zinc-300">
+                  <label className="inline-flex cursor-pointer items-center gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-primary)]">
                     <input
                       type="checkbox"
                       checked={wmStripMeta}
@@ -2904,7 +2929,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {wmError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {wmError}
                   </div>
                 )}
@@ -2914,7 +2939,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={wmOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={wmOutput.name}
@@ -2950,17 +2975,17 @@ export default function SimpanKlipApp() {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Tata Letak</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Tata Letak</label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setSplitLayout("hstack")}
                         className={`rounded-md border px-3 py-2 text-xs font-medium transition ${
                           splitLayout === "hstack"
-                            ? "border-[#E11D48] bg-[#111113] text-white"
-                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                            ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                         }`}
                       >
                         Kiri–Kanan (hstack)
@@ -2970,8 +2995,8 @@ export default function SimpanKlipApp() {
                         onClick={() => setSplitLayout("vstack")}
                         className={`rounded-md border px-3 py-2 text-xs font-medium transition ${
                           splitLayout === "vstack"
-                            ? "border-[#E11D48] bg-[#111113] text-white"
-                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                            ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                         }`}
                       >
                         Atas–Bawah 9:16 (vstack)
@@ -2980,7 +3005,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Sumber Audio</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Sumber Audio</label>
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
@@ -2995,8 +3020,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setSplitAudioSource(src.id)}
                           className={`rounded-md border px-2.5 py-2 text-xs font-medium transition ${
                             splitAudioSource === src.id
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                              ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                           }`}
                         >
                           {src.label}
@@ -3030,7 +3055,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {splitError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {splitError}
                   </div>
                 )}
@@ -3040,7 +3065,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={splitOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={splitOutput.name}
@@ -3067,10 +3092,10 @@ export default function SimpanKlipApp() {
 
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-zinc-300">
+                    <label className="text-xs font-medium text-[var(--text-primary)]">
                       Isi Subtitle (.SRT)
                     </label>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-[#27272A] bg-[#09090B] px-2.5 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-600">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-primary)] hover:border-zinc-600">
                       <Upload className="h-3 w-3 text-[#E11D48]" />
                       Muat File .SRT
                       <input
@@ -3090,21 +3115,21 @@ export default function SimpanKlipApp() {
                     value={burnSrtText}
                     onChange={(e) => setBurnSrtText(e.target.value)}
                     placeholder={"1\n00:00:00,500 --> 00:00:03,000\nContoh teks subtitle di sini"}
-                    className="w-full rounded-lg border border-[#27272A] bg-[#09090B] p-3 font-mono text-xs tabular-nums text-zinc-100 placeholder:text-zinc-600 focus:border-[#E11D48] focus:outline-none"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 font-mono text-xs tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/60 focus:border-[#E11D48] focus:outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Posisi Subtitle</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Posisi Subtitle</label>
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setBurnAlignment(2)}
                         className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
                           burnAlignment === 2
-                            ? "border-[#E11D48] bg-[#111113] text-white"
-                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                            ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                         }`}
                       >
                         Bawah Standar
@@ -3114,8 +3139,8 @@ export default function SimpanKlipApp() {
                         onClick={() => setBurnAlignment(5)}
                         className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition ${
                           burnAlignment === 5
-                            ? "border-[#E11D48] bg-[#111113] text-white"
-                            : "border-[#27272A] bg-[#111113] text-zinc-400"
+                            ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                         }`}
                       >
                         Tengah Aman (Shorts)
@@ -3124,7 +3149,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Ukuran Teks</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Ukuran Teks</label>
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
@@ -3139,8 +3164,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setBurnFontSize(sz.id)}
                           className={`rounded-md border py-1.5 text-xs font-medium transition ${
                             burnFontSize === sz.id
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                              ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                           }`}
                         >
                           {sz.label}
@@ -3174,7 +3199,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {burnError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {burnError}
                   </div>
                 )}
@@ -3184,7 +3209,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={burnOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={burnOutput.name}
@@ -3210,9 +3235,9 @@ export default function SimpanKlipApp() {
                   label="Pilih berkas Audio (.mp3, .wav, .m4a)"
                 />
 
-                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 sm:grid-cols-3">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Rasio Aspek</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Rasio Aspek</label>
                     <div className="grid grid-cols-2 gap-1.5">
                       {(
                         [
@@ -3226,8 +3251,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setWaveAspect(r.id)}
                           className={`rounded border py-1.5 font-mono text-xs font-medium tabular-nums transition ${
                             waveAspect === r.id
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                              ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                           }`}
                         >
                           {r.label}
@@ -3237,7 +3262,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Gaya Gelombang</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Gaya Gelombang</label>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
@@ -3252,8 +3277,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setWaveMode(m.id)}
                           className={`rounded border py-1.5 text-xs font-medium transition ${
                             waveMode === m.id
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                              ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                           }`}
                         >
                           {m.label}
@@ -3263,7 +3288,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-zinc-300">Warna</label>
+                    <label className="text-xs font-medium text-[var(--text-primary)]">Warna</label>
                     <div className="grid grid-cols-3 gap-1.5">
                       {(
                         [
@@ -3278,8 +3303,8 @@ export default function SimpanKlipApp() {
                           onClick={() => setWaveColor(c.id)}
                           className={`inline-flex items-center justify-center gap-1.5 rounded border py-1.5 text-xs font-medium transition ${
                             waveColor === c.id
-                              ? "border-[#E11D48] bg-[#111113] text-white"
-                              : "border-[#27272A] bg-[#111113] text-zinc-400"
+                              ? "border-[#E11D48] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                              : "border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
                           }`}
                         >
                           <span
@@ -3317,7 +3342,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {waveError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {waveError}
                   </div>
                 )}
@@ -3327,7 +3352,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={waveOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={waveOutput.name}
@@ -3359,7 +3384,7 @@ export default function SimpanKlipApp() {
                       type="button"
                       disabled={mergeFiles.length >= 5}
                       onClick={() => mergeInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#27272A] bg-[#09090B] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:border-zinc-600 disabled:opacity-40"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-zinc-600 disabled:opacity-40"
                     >
                       <Upload className="h-3.5 w-3.5 text-[#E11D48]" />
                       Tambah Klip ({mergeFiles.length}/5)
@@ -3367,7 +3392,7 @@ export default function SimpanKlipApp() {
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-zinc-400">Resolusi:</span>
+                    <span className="text-xs text-[var(--text-secondary)]">Resolusi:</span>
                     {(
                       [
                         { id: "16:9", label: "16:9 (1280×720)" },
@@ -3380,8 +3405,8 @@ export default function SimpanKlipApp() {
                         onClick={() => setMergeAspect(opt.id)}
                         className={`rounded-md border px-2.5 py-1 font-mono text-[11px] tabular-nums transition ${
                           mergeAspect === opt.id
-                            ? "border-[#E11D48] bg-[#09090B] text-white"
-                            : "border-[#27272A] bg-[#09090B] text-zinc-400"
+                            ? "border-[#E11D48] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+                            : "border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
                         }`}
                       >
                         {opt.label}
@@ -3391,20 +3416,20 @@ export default function SimpanKlipApp() {
                 </div>
 
                 {mergeFiles.length > 0 ? (
-                  <div className="divide-y divide-[#27272A] rounded-lg border border-[#27272A] bg-[#09090B]">
+                  <div className="divide-y divide-[var(--border-subtle)] rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
                     {mergeFiles.map((file, idx) => (
                       <div
                         key={`${file.name}-${idx}`}
                         className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                          <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
                             {idx + 1}.
                           </span>
-                          <span className="truncate font-medium text-zinc-100">
+                          <span className="truncate font-medium text-[var(--text-primary)]">
                             {file.name}
                           </span>
-                          <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                          <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
                             {formatFileSize(file.size)}
                           </span>
                         </div>
@@ -3413,7 +3438,7 @@ export default function SimpanKlipApp() {
                             type="button"
                             disabled={idx === 0}
                             onClick={() => moveMergeClip(idx, -1)}
-                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-[var(--text-primary)] hover:border-zinc-600 disabled:opacity-30"
                             aria-label="Naikkan urutan"
                           >
                             <ArrowUp className="h-3 w-3" />
@@ -3422,7 +3447,7 @@ export default function SimpanKlipApp() {
                             type="button"
                             disabled={idx === mergeFiles.length - 1}
                             onClick={() => moveMergeClip(idx, 1)}
-                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-300 hover:border-zinc-600 disabled:opacity-30"
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-[var(--text-primary)] hover:border-zinc-600 disabled:opacity-30"
                             aria-label="Turunkan urutan"
                           >
                             <ArrowDown className="h-3 w-3" />
@@ -3432,7 +3457,7 @@ export default function SimpanKlipApp() {
                             onClick={() =>
                               setMergeFiles((prev) => prev.filter((_, i) => i !== idx))
                             }
-                            className="rounded border border-[#27272A] bg-[#111113] p-1 text-zinc-400 hover:border-rose-500/50 hover:text-rose-300"
+                            className="rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-1 text-[var(--text-secondary)] hover:border-rose-500/50 hover:text-rose-300"
                             aria-label="Hapus klip"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -3442,7 +3467,7 @@ export default function SimpanKlipApp() {
                     ))}
                   </div>
                 ) : (
-                  <p className="rounded-lg border border-dashed border-[#27272A] bg-[#09090B] p-6 text-center text-xs text-zinc-500">
+                  <p className="rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-6 text-center text-xs text-[var(--text-secondary)]">
                     Unggah 2 hingga 5 berkas video (.mp4, .mov, .webm) untuk digabungkan berurutan.
                   </p>
                 )}
@@ -3471,7 +3496,7 @@ export default function SimpanKlipApp() {
                 )}
 
                 {mergeError && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
                     {mergeError}
                   </div>
                 )}
@@ -3481,7 +3506,7 @@ export default function SimpanKlipApp() {
                     <video
                       controls
                       src={mergeOutput.url}
-                      className="max-h-72 w-full rounded-lg border border-[#27272A] bg-black"
+                      className="max-h-72 w-full rounded-lg border border-[var(--border-subtle)] bg-black"
                     />
                     <OutputDownloadCard
                       title={mergeOutput.name}
@@ -3499,11 +3524,11 @@ export default function SimpanKlipApp() {
       {/* Drawer Riwayat */}
       {historyOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/70">
-          <div className="flex h-full w-full max-w-md flex-col border-l border-[#27272A] bg-[#09090B]">
-            <div className="flex items-center justify-between border-b border-[#27272A] px-4 py-3">
+          <div className="flex h-full w-full max-w-md flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-canvas)]">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 <History className="h-4 w-4 text-[#E11D48]" />
-                <h2 className="font-mono text-xs font-semibold tabular-nums text-zinc-100">
+                <h2 className="font-mono text-xs font-semibold tabular-nums text-[var(--text-primary)]">
                   Riwayat ({history.length}/15)
                 </h2>
               </div>
@@ -3512,7 +3537,7 @@ export default function SimpanKlipApp() {
                   <button
                     type="button"
                     onClick={clearHistory}
-                    className="inline-flex items-center gap-1 rounded border border-[#27272A] bg-[#111113] px-2 py-1 text-[11px] text-zinc-300 hover:border-rose-500/50 hover:text-rose-300"
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] text-[var(--text-primary)] hover:border-rose-500/50 hover:text-rose-300"
                   >
                     <Trash2 className="h-3 w-3" />
                     Hapus Riwayat
@@ -3521,7 +3546,7 @@ export default function SimpanKlipApp() {
                 <button
                   type="button"
                   onClick={() => setHistoryOpen(false)}
-                  className="rounded p-1 text-zinc-400 hover:bg-[#111113] hover:text-zinc-100"
+                  className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)]"
                   aria-label="Tutup riwayat (Esc)"
                 >
                   <X className="h-4 w-4" />
@@ -3531,26 +3556,26 @@ export default function SimpanKlipApp() {
 
             <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
               {history.length === 0 ? (
-                <p className="py-12 text-center text-xs text-zinc-500">
+                <p className="py-12 text-center text-xs text-[var(--text-secondary)]">
                   Belum ada riwayat aktivitas.
                 </p>
               ) : (
                 history.map((item) => (
                   <div
                     key={item.id}
-                    className="space-y-1.5 rounded-lg border border-[#27272A] bg-[#111113] p-2.5"
+                    className="space-y-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
                   >
-                    <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                    <div className="flex items-center justify-between text-[10px] text-[var(--text-secondary)]">
                       <span>
                         {item.tool} · {item.platform}
                       </span>
                       <span className="font-mono tabular-nums">{item.timestamp}</span>
                     </div>
-                    <p className="line-clamp-1 text-xs font-medium text-zinc-100">
+                    <p className="line-clamp-1 text-xs font-medium text-[var(--text-primary)]">
                       {item.title}
                     </p>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-[10px] text-zinc-500">
+                      <span className="truncate font-mono text-[10px] text-[var(--text-secondary)]">
                         {item.url}
                       </span>
                       <button
@@ -3558,7 +3583,7 @@ export default function SimpanKlipApp() {
                         onClick={() =>
                           copyText(item.url, item.id, "Tautan riwayat disalin.")
                         }
-                        className="inline-flex shrink-0 items-center gap-1 rounded border border-[#27272A] bg-[#09090B] px-2 py-0.5 text-[10px] font-medium text-zinc-300 hover:border-zinc-700"
+                        className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-primary)] hover:border-zinc-700"
                       >
                         {copiedId === item.id ? (
                           <>
@@ -3585,7 +3610,7 @@ export default function SimpanKlipApp() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-lg border border-[#27272A] bg-[#111113] px-3.5 py-2.5 text-xs text-zinc-100 shadow-lg"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-xs text-[var(--text-primary)]"
         >
           {toast.type === "success" ? (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />

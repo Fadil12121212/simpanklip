@@ -51,7 +51,7 @@ export function FileDropzone({
   file,
   onFileSelect,
   accept = "video/*,.mp4,.mov,.mkv,.webm",
-  label = "Jatuhkan atau pilih berkas video (.mp4, .mov, .mkv, .webm)",
+  label = "Pilih atau jatuhkan berkas video (.mp4, .mov, .mkv, .webm)",
 }: FileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [meta, setMeta] = useState<VideoMeta | null>(null);
@@ -102,7 +102,7 @@ export function FileDropzone({
           inputRef.current?.click();
         }
       }}
-      className="group cursor-pointer rounded-lg border border-dashed border-[#27272A] bg-[#09090B] p-4 transition hover:border-zinc-600 hover:bg-[#141417]"
+      className="group cursor-pointer rounded-md border border-dashed border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 transition hover:border-zinc-400 dark:hover:border-zinc-600"
     >
       <input
         ref={inputRef}
@@ -114,14 +114,20 @@ export function FileDropzone({
           if (picked) onFileSelect(picked);
         }}
       />
-      <div className="flex items-center gap-3.5">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#27272A] bg-[#111113] text-zinc-400 group-hover:text-zinc-200">
-          {file ? <FileVideo className="h-4 w-4 text-[#E11D48]" /> : <Upload className="h-4 w-4" />}
+      <div className="flex items-center gap-3">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)]">
+          {file ? (
+            <FileVideo className="h-4 w-4 text-[#E11D48]" />
+          ) : (
+            <Upload className="h-4 w-4" />
+          )}
         </div>
         {file ? (
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-medium text-zinc-100">{file.name}</p>
-            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums text-zinc-400">
+            <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+              {file.name}
+            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
               <span>{formatFileSize(file.size)}</span>
               {activeMeta && activeMeta.duration > 0 && (
                 <span>{formatSecondsClock(activeMeta.duration)}</span>
@@ -131,14 +137,14 @@ export function FileDropzone({
                   {activeMeta.width}×{activeMeta.height}
                 </span>
               )}
-              <span className="font-sans text-zinc-500">Klik untuk ganti</span>
+              <span className="font-sans">Klik untuk ganti</span>
             </div>
           </div>
         ) : (
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium text-zinc-200">{label}</p>
-            <p className="mt-0.5 text-[11px] text-zinc-500">
-              Eksekusi lokal via WebAssembly
+            <p className="text-xs font-medium text-[var(--text-primary)]">{label}</p>
+            <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+              Eksekusi lokal browser (WASM)
             </p>
           </div>
         )}
@@ -155,14 +161,14 @@ interface ProgressBarProps {
 export function ProgressBar({ progress, label }: ProgressBarProps) {
   const clamped = Math.min(100, Math.max(0, progress));
   return (
-    <div className="space-y-1.5 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+    <div className="space-y-1.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-zinc-300">{label}</span>
+        <span className="text-[var(--text-secondary)]">{label}</span>
         <span className="font-mono font-medium tabular-nums text-[#E11D48]">
           {clamped}%
         </span>
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
         <div
           className="h-full rounded-full bg-[#E11D48] transition-all duration-150"
           style={{ width: `${clamped}%` }}
@@ -184,10 +190,12 @@ export function OutputDownloadCard({
   onDownload,
 }: OutputDownloadCardProps) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3">
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
       <div className="min-w-0">
-        <p className="truncate text-xs font-medium text-zinc-100">{title}</p>
-        <p className="font-mono text-[11px] tabular-nums text-zinc-400">{subtitle}</p>
+        <p className="truncate text-xs font-medium text-[var(--text-primary)]">{title}</p>
+        <p className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+          {subtitle}
+        </p>
       </div>
       <button
         type="button"
